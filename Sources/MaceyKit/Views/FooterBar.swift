@@ -1,0 +1,71 @@
+import SwiftUI
+
+/// Footer: accent badge and screen title on the left, Return, Cmd Return and Cmd K hints on the right.
+struct FooterBar: View {
+    let screenTitle: String
+    let primaryTitle: String?
+    let alternateTitle: String?
+
+    var body: some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 8) {
+                Text("M")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 18, height: 18)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent))
+                Text(screenTitle)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 14) {
+                if let primaryTitle {
+                    HStack(spacing: 6) {
+                        Text(primaryTitle)
+                            .fontWeight(.medium)
+                            .foregroundStyle(Theme.primaryText)
+                        Keycap(label: "Return")
+                    }
+                    Rectangle()
+                        .fill(Theme.panelBorder)
+                        .frame(width: 1, height: 16)
+                }
+                if let alternateTitle {
+                    HStack(spacing: 6) {
+                        Text(alternateTitle)
+                        Keycap(label: "Cmd Return")
+                    }
+                    Rectangle()
+                        .fill(Theme.panelBorder)
+                        .frame(width: 1, height: 16)
+                }
+                HStack(spacing: 6) {
+                    Text("Actions")
+                    Keycap(label: "Cmd K")
+                }
+            }
+        }
+        .font(.system(size: Theme.footerFontSize))
+        .foregroundStyle(Theme.secondaryText)
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .frame(height: Theme.footerHeight)
+        .background(Theme.footerFill)
+    }
+}
+
+struct Keycap: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: Theme.chipFontSize))
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.chipRadius)
+                    .strokeBorder(Theme.chipBorder, lineWidth: 1)
+            )
+            .fixedSize()
+    }
+}

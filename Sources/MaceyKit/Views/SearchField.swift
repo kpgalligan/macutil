@@ -1,0 +1,205 @@
+import AppKit
+import MaceyCore
+import SwiftUI
+
+/// The text field the launcher types into. Cmd K toggles the action list and Cmd Return performs the
+/// alternate action from anywhere in the panel.
+final class LauncherTextField: NSTextField {
+    var onToggleActions: (() -> Void)?
+    var onAlternate: (() -> Void)?
+    var wantsFocus = true
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
+            onToggleActions?()
+            return true
+        }
+        if modifiers == .command, event.keyCode == 36 || event.keyCode == 76 {
+            onAlternate?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if wantsFocus {
+            window?.makeFirstResponder(self)
+        }
+    }
+}
+
+/// Wraps `LauncherTextField`. Key commands go to `LauncherModel` only, never to a screen model.
+struct SearchTextField: NSViewRepresentable {
+    let model: LauncherModel
+    let text: String
+    let placeholder: String
+    let wantsFocus: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(model: model)
+    }
+
+    func makeNSView(context: Context) -> LauncherTextField {
+        let field = LauncherTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.isBezeled = false
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.cell?.allowsUndo = true
+        field.font = .systemFont(ofSize: Theme.searchFontSize)
+        field.textColor = NSColor(hex: "#f2f2f3")
+        field.delegate = context.coordinator
+        field.stringValue = text
+        field.placeholderAttributedString = placeholderString(placeholder)
+        field.onToggleActions = { [weak coordinator = context.coordinator] in
+            coordinator?.toggleActions()
+        }
+        field.onAlternate = { [weak coordinator = context.coordinator] in
+            coordinator?.model.performAlternate()
+        }
+        field.wantsFocus = wantsFocus
+        context.coordinator.wantsFocus = wantsFocus
+        return field
+    }
+
+    func updateNSView(_ field: LauncherTextField, context: Context) {
+        context.coordinator.model = model
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+        if field.placeholderAttributedString?.string != placeholder {
+            field.placeholderAttributedString = placeholderString(placeholder)
+        }
+        field.wantsFocus = wantsFocus
+        if wantsFocus, !context.coordinator.wantsFocus {
+            DispatchQueue.main.async { [weak field] in
+                guard let field else { return }
+                field.window?.makeFirstResponder(field)
+            }
+        }
+        context.coordinator.wantsFocus = wantsFocus
+    }
+
+    private func placeholderString(_ text: String) -> NSAttributedString {
+        NSAttributedString(
+            string: text,
+            attributes: [
+                .foregroundColor: NSColor(hex: Theme.placeholderHex),
+                .font: NSFont.systemFont(ofSize: Theme.searchFontSize),
+            ]
+        )
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var model: LauncherModel
+        var wantsFocus = false
+
+        init(model: LauncherModel) {
+            self.model = model
+        }
+
+        func toggleActions() {
+            model.actionsVisible.toggle()
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            model.query = field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)):
+                model.moveSelection(by: -1)
+            case #selector(NSResponder.moveDown(_:)):
+                model.moveSelection(by: 1)
+            case #selector(NSResponder.insertNewline(_:)):
+                model.performPrimary()
+            case #selector(NSResponder.cancelOperation(_:)):
+                model.escape()
+            case #selector(NSResponder.insertTab(_:)):
+                model.handleTab()
+            default:
+                return false
+            }
+            return true
+        }
+    }
+}
+
+/// The 56pt bar: search glyph, pushed-screen chip (or the Ask AI chip), field and back hint
+/// (or the `Tab for AI` hint on the root).
+struct SearchBar: View {
+    let model: LauncherModel
+
+    var body: some View {
+        let pushed = model.stack.count > 1
+        let askScreen = model.top as? AskAIScreenModel
+        HStack(spacing: 12) {
+            if askScreen != nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(model.top.title)
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.leading, 8)
+                .padding(.trailing, 10)
+                .frame(height: Theme.aiChipHeight)
+                .background(RoundedRectangle(cornerRadius: Theme.aiChipRadius).fill(Theme.aiTint))
+                .fixedSize()
+            } else {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            if pushed, askScreen == nil {
+                Text(model.top.title)
+                    .font(.system(size: Theme.chipFontSize, weight: .medium))
+                    .foregroundStyle(Theme.primaryText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Theme.chipBorder, lineWidth: 1)
+                    )
+                    .fixedSize()
+            }
+            SearchTextField(
+                model: model,
+                text: model.query,
+                placeholder: model.top.placeholder,
+                wantsFocus: askScreen.map { $0.focus == .question } ?? true
+            )
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+            if pushed {
+                Text("Esc to go back")
+                    .font(.system(size: Theme.chipFontSize))
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize()
+            } else {
+                Text("Tab for AI")
+                    .font(.system(size: Theme.chipFontSize))
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(Theme.chipBorder, lineWidth: 1)
+                    )
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, Theme.searchBarPadding)
+        .frame(height: Theme.searchBarHeight)
+    }
+}

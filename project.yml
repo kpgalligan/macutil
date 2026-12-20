@@ -1,0 +1,34 @@
+name: Macey
+options:
+  bundleIdPrefix: dev.macey
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  MaceyPackage:
+    path: .
+targets:
+  Macey:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - App
+    dependencies:
+      - package: MaceyPackage
+        product: MaceyKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.macey.Macey
+        PRODUCT_NAME: Macey
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_VERSION: "6.0"
+schemes:
+  Macey:
+    build:
+      targets:
+        Macey: all

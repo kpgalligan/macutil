@@ -1,0 +1,14 @@
+{
+  "originHash" : "a010d41deb6deae239024df74638f539f0e55a1312b2b50ae5025e169e90fcb9",
+  "pins" : [
+    {
+      "identity" : "slaude",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kpgalligan/Slaude.git",
+      "state" : {
+        "revision" : "4c6c2ca435350741796c3d461720a61e7149b378"
+      }
+    }
+  ],
+  "version" : 3
+}

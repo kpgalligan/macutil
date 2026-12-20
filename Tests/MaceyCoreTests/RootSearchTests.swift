@@ -1,0 +1,115 @@
+import Foundation
+import MaceyCore
+import Testing
+
+struct RootSearchTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let apps = [
+        AppEntry(name: "Calendar", url: URL(fileURLWithPath: "/Applications/Calendar.app")),
+        AppEntry(name: "Notes", url: URL(fileURLWithPath: "/System/Applications/Notes.app")),
+        AppEntry(name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app")),
+        AppEntry(name: "Terminal", url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")),
+        AppEntry(name: "TextEdit", url: URL(fileURLWithPath: "/System/Applications/TextEdit.app")),
+    ]
+    let files = [
+        FileEntry(name: "zzqx notes.md", url: URL(fileURLWithPath: "/Users/me/Documents/zzqx notes.md")),
+        FileEntry(name: "zzqx.txt", url: URL(fileURLWithPath: "/Users/me/zzqx.txt")),
+    ]
+
+    private func search(usage: UsageHistory = UsageHistory()) -> RootSearch {
+        RootSearch(apps: apps, commands: CommandCatalog.phase1, usage: usage)
+    }
+
+    private func sections(_ content: RootContent) -> [ResultSection] {
+        if case .sections(let sections) = content { return sections }
+        Issue.record("expected sections, got \(content)")
+        return []
+    }
+
+    @Test func emptyQueryShowsFirstAppsAndListedCommands() {
+        let result = sections(search().content(for: "  ", files: [], now: now))
+        #expect(result.map(\.title) == ["Suggestions", "Commands"])
+        #expect(result[0].results.map(\.title) == ["Calendar", "Notes", "Safari", "Terminal"])
+        #expect(result[1].results.map(\.id) == ["macey.file-search"])
+        #expect(result[1].results[0].alias == "f")
+        #expect(result[1].results[0].actions.map(\.title) == ["Open Command"])
+    }
+
+    @Test func emptyQuerySuggestsRecentIndexedApps() {
+        var usage = UsageHistory()
+        usage.record(id: "app:/Applications/Gone.app", at: now)
+        usage.record(id: "app:/System/Applications/TextEdit.app", at: now.addingTimeInterval(-10))
+        usage.record(id: "app:/Applications/Safari.app", at: now.addingTimeInterval(-20))
+        let result = sections(search(usage: usage).content(for: "", files: [], now: now))
+        #expect(result[0].title == "Suggestions")
+        #expect(result[0].results.map(\.title) == ["TextEdit", "Safari"])
+    }
+
+    @Test func calculatorQuery() {
+        #expect(search().content(for: " 2+2 ", files: files, now: now) == .calculator(expression: "2+2", result: "4"))
+    }
+
+    @Test func aliasMatchComesFirst() {
+        let result = sections(search().content(for: "F", files: [], now: now))
+        #expect(result.first?.title == "Results")
+        #expect(result.first?.results.first?.id == "macey.file-search")
+        #expect(result.count == 1)
+    }
+
+    @Test func appResultsCarryIdsAndActions() throws {
+        let result = sections(search().content(for: "saf", files: [], now: now))
+        let first = try #require(result.first?.results.first)
+        #expect(first.id == "app:/Applications/Safari.app")
+        #expect(first.kind == .app)
+        #expect(first.actions.map(\.title) == ["Open Application", "Show in Finder", "Copy Path"])
+        #expect(first.actions.map(\.effect) == [
+            .open(URL(fileURLWithPath: "/Applications/Safari.app")),
+            .revealInFinder(URL(fileURLWithPath: "/Applications/Safari.app")),
+            .copyText("/Applications/Safari.app"),
+        ])
+    }
+
+    @Test func usageBoostReordersEqualMatches() {
+        var usage = UsageHistory()
+        usage.record(id: "app:/System/Applications/TextEdit.app", at: now)
+        let plain = sections(search().content(for: "te", files: [], now: now))
+        let boosted = sections(search(usage: usage).content(for: "te", files: [], now: now))
+        #expect(plain[0].results.first?.title == "Terminal")
+        #expect(boosted[0].results.first?.title == "TextEdit")
+    }
+
+    @Test func appMatchWithFilesHasNoFallback() {
+        let result = sections(search().content(for: "notes", files: files, now: now))
+        #expect(result.map(\.title) == ["Results"])
+        #expect(result[0].results.map(\.kind) == [.app, .file, .file])
+        #expect(result[0].results.first?.title == "Notes")
+    }
+
+    @Test func noMatchWithFilesShowsFilesThenFallback() {
+        let result = sections(search().content(for: " zzqx ", files: files, now: now))
+        #expect(result.map(\.title) == ["Results", "Use \"zzqx\" with"])
+        #expect(result[0].results.map(\.id) == files.map { "file:\($0.url.path)" })
+        #expect(result[0].results.map(\.kind) == [.file, .file])
+        #expect(result[0].results[0].subtitle.hasSuffix("/Documents"))
+        #expect(result[1].results.map(\.id) == ["macey.file-search", "macey.web-search"])
+    }
+
+    @Test func noMatchWithoutFilesShowsOnlyFallback() throws {
+        let result = sections(search().content(for: "zz qx&", files: [], now: now))
+        #expect(result.map(\.title) == ["Use \"zz qx&\" with"])
+        let rows = result[0].results
+        #expect(rows.map(\.title) == ["Search Files", "Search the Web"])
+        #expect(rows.allSatisfy { $0.subtitle == "zz qx&" })
+        #expect(rows[0].actions.map(\.title) == ["Search Files"])
+        #expect(rows[0].actions[0].effect == .pushScreen(.fileSearch, query: "zz qx&"))
+        #expect(rows[1].actions.map(\.title) == ["Search the Web"])
+        #expect(rows[1].actions[0].effect == .open(try #require(URL(string: "https://www.google.com/search?q=zz%20qx%26"))))
+    }
+
+    @Test func resultsCapAtFifty() {
+        let many = (0..<80).map { AppEntry(name: "App \($0)", url: URL(fileURLWithPath: "/Applications/App \($0).app")) }
+        let search = RootSearch(apps: many, commands: CommandCatalog.phase1, usage: UsageHistory())
+        let result = sections(search.content(for: "app", files: [], now: now))
+        #expect(result[0].results.count == 50)
+    }
+}

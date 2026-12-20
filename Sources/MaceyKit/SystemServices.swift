@@ -1,0 +1,161 @@
+import AppKit
+import Foundation
+import MaceyCore
+
+/// Performs effects with NSWorkspace and NSPasteboard. Needs no extra permissions.
+@MainActor
+public final class SystemActionPerformer: ActionPerforming {
+    public init() {}
+
+    public func perform(_ effect: ActionEffect) {
+        switch effect {
+        case .open(let url):
+            NSWorkspace.shared.open(url)
+        case .revealInFinder(let url):
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .copyText(let text):
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+        case .pushScreen, .screenCommand:
+            break
+        }
+    }
+}
+
+/// Finds files by name in the user's home folder with Spotlight.
+public final class SpotlightFileSearch: FileSearching {
+    public init() {}
+
+    public func search(name: String, limit: Int) async -> [FileEntry] {
+        await Self.runQuery(name: name, limit: limit)
+    }
+
+    @MainActor
+    private static func runQuery(name: String, limit: Int) async -> [FileEntry] {
+        let lookup = MetadataLookup()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lookup.start(name: name, limit: limit, continuation: continuation)
+            }
+        } onCancel: {
+            Task { @MainActor in lookup.cancel() }
+        }
+    }
+}
+
+/// One `NSMetadataQuery` run. Created, started and stopped on the main actor; the continuation
+/// is resumed exactly once.
+@MainActor
+private final class MetadataLookup {
+    private var query: NSMetadataQuery?
+    private var observer: NSObjectProtocol?
+    private var continuation: CheckedContinuation<[FileEntry], Never>?
+    private var limit = 0
+    private var cancelled = false
+
+    func start(name: String, limit: Int, continuation: CheckedContinuation<[FileEntry], Never>) {
+        guard !cancelled, !Task.isCancelled else {
+            continuation.resume(returning: [])
+            return
+        }
+        self.continuation = continuation
+        self.limit = limit
+
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryUserHomeScope]
+        query.predicate = NSPredicate(
+            format: "kMDItemFSName CONTAINS[cd] %@ AND kMDItemContentType != %@",
+            name,
+            "com.apple.application-bundle"
+        )
+        query.sortDescriptors = [NSSortDescriptor(key: "kMDItemLastUsedDate", ascending: false)]
+        observer = NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidFinishGathering,
+            object: query,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.finish()
+            }
+        }
+        self.query = query
+        if !query.start() {
+            tearDown()
+            resume(with: [])
+        }
+    }
+
+    func cancel() {
+        cancelled = true
+        tearDown()
+        resume(with: [])
+    }
+
+    private func finish() {
+        guard let query else { return }
+        query.disableUpdates()
+        var entries: [FileEntry] = []
+        let count = min(query.resultCount, limit)
+        for index in 0..<max(count, 0) {
+            guard let item = query.result(at: index) as? NSMetadataItem,
+                  let path = item.value(forAttribute: NSMetadataItemPathKey) as? String
+            else { continue }
+            let name = item.value(forAttribute: NSMetadataItemFSNameKey) as? String
+                ?? (path as NSString).lastPathComponent
+            entries.append(FileEntry(name: name, url: URL(fileURLWithPath: path)))
+        }
+        tearDown()
+        resume(with: entries)
+    }
+
+    private func tearDown() {
+        query?.stop()
+        query = nil
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observer = nil
+    }
+
+    private func resume(with entries: [FileEntry]) {
+        continuation?.resume(returning: entries)
+        continuation = nil
+    }
+}
+
+/// Persists `UsageHistory` as JSON, written atomically on every record.
+@MainActor
+public final class UsageStore {
+    public nonisolated static let defaultURL: URL = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Macey", isDirectory: true)
+        .appendingPathComponent("usage.json")
+
+    private let fileURL: URL
+    public private(set) var history: UsageHistory
+
+    public init(fileURL: URL = UsageStore.defaultURL) {
+        self.fileURL = fileURL
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode(UsageHistory.self, from: data) {
+            history = decoded
+        } else {
+            history = UsageHistory()
+        }
+    }
+
+    public func record(id: String) {
+        history.record(id: id, at: Date())
+        do {
+            try FileManager.default.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try JSONEncoder().encode(history)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            NSLog("Macey: could not save usage history: \(error)")
+        }
+    }
+}
