@@ -5,7 +5,13 @@ import MaceyCore
 /// Performs effects with NSWorkspace and NSPasteboard. Needs no extra permissions.
 @MainActor
 public final class SystemActionPerformer: ActionPerforming {
-    public init() {}
+    private let pasteboard: NSPasteboard
+    private let applyLayout: (@MainActor (WindowLayout) -> Void)?
+
+    public init(pasteboard: NSPasteboard = .general, applyLayout: (@MainActor (WindowLayout) -> Void)? = nil) {
+        self.pasteboard = pasteboard
+        self.applyLayout = applyLayout
+    }
 
     public func perform(_ effect: ActionEffect) {
         switch effect {
@@ -14,10 +20,12 @@ public final class SystemActionPerformer: ActionPerforming {
         case .revealInFinder(let url):
             NSWorkspace.shared.activateFileViewerSelecting([url])
         case .copyText(let text):
-            let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
-        case .pushScreen, .screenCommand:
+            pasteboard.setString("1", forType: SystemClipboard.ownWriteType)
+        case .windowLayout(let layout):
+            applyLayout?(layout)
+        case .pushScreen, .screenCommand, .dismissingCommand:
             break
         }
     }

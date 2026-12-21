@@ -84,6 +84,92 @@ public enum Theme {
     public static let aiChipHeight: CGFloat = 28
     public static let aiChipRadius: CGFloat = 7
 
+    // Clipboard history
+    public static let clipFilterBarHeight: CGFloat = 38
+    public static let clipFilterBarPadding: CGFloat = 10
+    public static let clipFilterGap: CGFloat = 4
+    public static let clipFilterButtonHeight: CGFloat = 26
+    public static let clipFilterButtonPadding: CGFloat = 10
+    public static let clipFilterButtonRadius: CGFloat = 6
+    public static let clipFilterFontSize: CGFloat = 13
+    public static let clipFilterSelectedFill = Color(hex: "#3a3a40")
+    public static let clipBodyHeight: CGFloat = 462
+    public static let clipNoticeHeight: CGFloat = 36
+    public static let clipListWidth: CGFloat = 300
+    public static let clipListPaddingVertical: CGFloat = 6
+    public static let clipListPaddingHorizontal: CGFloat = 8
+    public static let clipRowGap: CGFloat = 10
+    public static let clipTimeFontSize: CGFloat = 12
+    public static let clipPreviewPaddingTop: CGFloat = 14
+    public static let clipPreviewPaddingHorizontal: CGFloat = 16
+    public static let clipPreviewPaddingBottom: CGFloat = 10
+    public static let clipPreviewGap: CGFloat = 10
+    public static let clipBoxRadius: CGFloat = 10
+    public static let clipBoxPaddingVertical: CGFloat = 14
+    public static let clipBoxPaddingHorizontal: CGFloat = 16
+    public static let clipProseFontSize: CGFloat = 14
+    public static let clipMonoFontSize: CGFloat = 13
+    public static let clipColorHexFontSize: CGFloat = 22
+    public static let clipRGBFontSize: CGFloat = 13
+    public static let clipDetailRowHeight: CGFloat = 32
+    public static let clipDetailFontSize: CGFloat = 13
+
+    // Snippets
+    public static let snippetBodyHeight: CGFloat = 440
+    public static let snippetListWidth: CGFloat = 300
+    public static let snippetPreviewPadding: CGFloat = 16
+    public static let snippetHeaderHeight: CGFloat = 28
+    public static let snippetNameFontSize: CGFloat = 16
+    public static let snippetBoxRadius: CGFloat = 10
+    public static let snippetBoxPaddingVertical: CGFloat = 12
+    public static let snippetBoxPaddingHorizontal: CGFloat = 14
+    public static let snippetMonoFontSize: CGFloat = 13
+    public static let snippetLineHeight: CGFloat = 20
+    public static let snippetTokenHeight: CGFloat = 18
+    public static let snippetTokenRadius: CGFloat = 5
+    public static let snippetTokenFontSize: CGFloat = 12
+    public static let snippetTokenPadding: CGFloat = 6
+    public static let snippetCaptionFontSize: CGFloat = 12
+    public static let snippetCaptionHeight: CGFloat = 18
+    public static let snippetDetailRowHeight: CGFloat = 28
+    public static let snippetDetailFontSize: CGFloat = 13
+    public static let snippetEditorFieldRowHeight: CGFloat = 44
+
+    // Window management
+    public static let windowBodyHeight: CGFloat = 440
+    public static let windowListWidth: CGFloat = 312
+    public static let windowPreviewPaddingTop: CGFloat = 24
+    public static let windowPreviewPaddingHorizontal: CGFloat = 24
+    public static let windowPreviewPaddingBottom: CGFloat = 14
+    public static let windowStageHeight: CGFloat = 204
+    public static let windowDisplayWidth: CGFloat = 300
+    public static let windowDisplayHeight: CGFloat = 190
+    public static let windowDisplayRadius: CGFloat = 10
+    public static let windowDisplayBorderWidth: CGFloat = 2
+    public static let windowDisplayBorder = Color(hex: "#5a5a62")
+    public static let windowDisplayFill = Color(hex: "#17171a")
+    public static let windowDisplayInset: CGFloat = 5
+    public static let windowRegionRadius: CGFloat = 6
+    public static let windowStandWidth: CGFloat = 34
+    public static let windowStandHeight: CGFloat = 8
+    public static let windowStandFill = Color(hex: "#3a3a40")
+    public static let windowBaseWidth: CGFloat = 92
+    public static let windowBaseHeight: CGFloat = 4
+    public static let windowBaseRadius: CGFloat = 2
+    public static let windowBaseFill = Color(hex: "#5a5a62")
+    public static let windowMiniWidth: CGFloat = 170
+    public static let windowMiniHeight: CGFloat = 108
+    public static let windowMiniRadius: CGFloat = 8
+    public static let windowMiniRegion = CGRect(x: 26, y: 16, width: 88, height: 62)
+    public static let windowMiniRegionRadius: CGFloat = 5
+    public static let windowMiniOutline = Color(hex: "#8e8e96")
+    public static let windowTitleFontSize: CGFloat = 16
+    public static let windowTitleGap: CGFloat = 18
+    public static let windowDetailRowHeight: CGFloat = 32
+    public static let windowDetailFontSize: CGFloat = 13
+    public static let windowGlyphWidth: CGFloat = 22
+    public static let windowGlyphHeight: CGFloat = 16
+
     // Text and accent
     public static let primaryText = Color(hex: "#f2f2f3")
     public static let secondaryText = Color(hex: "#a1a1a8")

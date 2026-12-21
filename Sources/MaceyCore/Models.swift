@@ -20,6 +20,10 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
 
     public static let fileSearch = ScreenID(rawValue: "macey.file-search")
     public static let askAI = ScreenID(rawValue: "macey.ask-ai")
+    public static let clipboardHistory = ScreenID(rawValue: "macey.clipboard-history")
+    public static let snippets = ScreenID(rawValue: "macey.snippets")
+    public static let snippetEditor = ScreenID(rawValue: "macey.snippet-editor")
+    public static let windowManagement = ScreenID(rawValue: "macey.window-management")
 }
 
 public enum ActionEffect: Hashable, Sendable {
@@ -29,6 +33,10 @@ public enum ActionEffect: Hashable, Sendable {
     case pushScreen(ScreenID, query: String)
     /// Handled by the top screen; records no usage and does not dismiss.
     case screenCommand(String)
+    /// Handled by the top screen, then the launcher dismisses; records no usage.
+    case dismissingCommand(String)
+    /// Performed by `ActionPerforming`; records usage and dismisses.
+    case windowLayout(WindowLayout)
 }
 
 public struct ResultAction: Hashable, Sendable, Identifiable {

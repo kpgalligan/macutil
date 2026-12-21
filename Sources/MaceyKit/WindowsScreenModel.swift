@@ -1,0 +1,153 @@
+import Foundation
+import MaceyCore
+import Observation
+
+/// `.screenCommand` and `.dismissingCommand` ids the Window Management screen handles.
+public enum WindowCommand {
+    public static let apply = "apply"
+    public static let hotkeysOn = "hotkeys-on"
+    public static let hotkeysOff = "hotkeys-off"
+    public static let allowAccess = "allow-access"
+}
+
+/// State of the pushed Window Management screen: query, selected layout and the target app.
+@MainActor
+@Observable
+public final class WindowsScreenModel: ScreenModel {
+    static let tintHex = "#1f7a54"
+    private static let screenName = "window management"
+
+    public let title = "Window Management"
+    public let placeholder = "Search window layouts"
+    /// The app that was frontmost when the screen opened.
+    public let target: FrontApp?
+    /// The displays and the target window's display when the screen opened.
+    public let context: WindowDisplayContext?
+
+    @ObservationIgnored private let manager: WindowManager
+    @ObservationIgnored let hotKeys: WindowHotKeys
+    @ObservationIgnored private let permission: any AccessibilityPermission
+
+    private var storedQuery: String
+    public private(set) var selectedLayout: WindowLayout?
+
+    public init(
+        query: String,
+        manager: WindowManager,
+        hotKeys: WindowHotKeys,
+        frontApps: any FrontAppProviding,
+        permission: any AccessibilityPermission
+    ) {
+        self.manager = manager
+        self.hotKeys = hotKeys
+        self.permission = permission
+        let target = frontApps.current
+        self.target = target
+        self.context = manager.displayContext(for: target)
+        self.storedQuery = query
+        selectedLayout = layouts.first
+    }
+
+    public var query: String {
+        get { storedQuery }
+        set {
+            storedQuery = newValue
+            selectedLayout = layouts.first
+        }
+    }
+
+    public var layouts: [WindowLayout] {
+        let lowered = storedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowered.isEmpty || Self.screenName.hasPrefix(lowered) {
+            return WindowLayout.allCases
+        }
+        return WindowLayout.allCases.filter { $0.title.lowercased().contains(lowered) }
+    }
+
+    public var selectedResult: SearchResult? {
+        guard let layout = selectedLayout else { return nil }
+        let applyEffect: ActionEffect = permission.isGranted && target != nil
+            ? .dismissingCommand(WindowCommand.apply)
+            : .screenCommand(WindowCommand.apply)
+        var actions = [ResultAction(id: WindowCommand.apply, title: "Apply Layout", effect: applyEffect)]
+        actions.append(
+            hotKeys.isEnabled
+                ? command(WindowCommand.hotkeysOff, "Turn Off Layout Hotkeys")
+                : command(WindowCommand.hotkeysOn, "Turn On Layout Hotkeys")
+        )
+        if !permission.isGranted {
+            actions.append(command(WindowCommand.allowAccess, "Allow Window Control"))
+        }
+        return SearchResult(
+            id: "window:\(layout.rawValue)",
+            title: layout.title,
+            subtitle: layout.summary,
+            kind: .command,
+            alias: nil,
+            icon: .symbol(name: layout.symbol, tintHex: Self.tintHex),
+            actions: actions
+        )
+    }
+
+    public var notice: String? {
+        if target == nil {
+            return "No window to arrange. Switch to an app, then open Macey."
+        }
+        if !permission.isGranted {
+            return "Window layouts need Accessibility. Allow Macey in System Settings > Privacy & Security."
+        }
+        return nil
+    }
+
+    /// Where the selected layout puts the window.
+    public var displayLabel: String {
+        guard let selectedLayout else { return "Unknown" }
+        return WindowGeometry.displayLabel(for: selectedLayout, context: context)
+    }
+
+    public var hotkeyStatus: String {
+        if !hotKeys.isEnabled {
+            return "Off"
+        }
+        if let selectedLayout, hotKeys.unavailable.contains(selectedLayout) {
+            return "Unavailable"
+        }
+        return "On"
+    }
+
+    public func moveSelection(by delta: Int) {
+        let layouts = self.layouts
+        guard !layouts.isEmpty else { return }
+        let current = selectedLayout.flatMap { layouts.firstIndex(of: $0) } ?? 0
+        let next = min(max(current + delta, 0), layouts.count - 1)
+        selectedLayout = layouts[next]
+    }
+
+    public func select(_ layout: WindowLayout) {
+        guard layouts.contains(layout) else { return }
+        selectedLayout = layout
+    }
+
+    public func perform(command: String) {
+        switch command {
+        case WindowCommand.apply:
+            guard let selectedLayout else { return }
+            manager.perform(selectedLayout, on: target)
+        case WindowCommand.hotkeysOn:
+            hotKeys.isEnabled = true
+            if !permission.isGranted {
+                permission.request()
+            }
+        case WindowCommand.hotkeysOff:
+            hotKeys.isEnabled = false
+        case WindowCommand.allowAccess:
+            permission.request()
+        default:
+            break
+        }
+    }
+
+    private func command(_ id: String, _ title: String) -> ResultAction {
+        ResultAction(id: id, title: title, effect: .screenCommand(id))
+    }
+}

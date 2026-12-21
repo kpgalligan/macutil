@@ -39,6 +39,8 @@ public final class PanelController {
     private let model: LauncherModel
     private let panel: LauncherPanel
     private var contentHeight: CGFloat = Theme.searchBarHeight + Theme.footerHeight + 2
+    /// The visible frame of the screen the panel was last shown on.
+    private var visibleFrame: NSRect?
 
     public init(model: LauncherModel) {
         self.model = model
@@ -72,14 +74,8 @@ public final class PanelController {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
-            let top = visible.maxY - visible.height / 4
-            let frame = NSRect(
-                x: visible.midX - Theme.panelWidth / 2,
-                y: top - contentHeight,
-                width: Theme.panelWidth,
-                height: contentHeight
-            )
-            panel.setFrame(frame, display: true)
+            visibleFrame = visible
+            panel.setFrame(Self.frame(in: visible, height: contentHeight), display: true)
         }
         panel.makeKeyAndOrderFront(nil)
         focusSearchField()
@@ -95,6 +91,13 @@ public final class PanelController {
     private func applyHeight(_ height: CGFloat) {
         guard height > 0 else { return }
         contentHeight = height
+        if let visibleFrame {
+            let target = Self.frame(in: visibleFrame, height: height)
+            guard target != panel.frame else { return }
+            panel.setFrame(target, display: true)
+            panel.invalidateShadow()
+            return
+        }
         var frame = panel.frame
         guard abs(frame.height - height) > 0.5 else { return }
         let top = frame.maxY
@@ -102,6 +105,19 @@ public final class PanelController {
         frame.origin.y = top - height
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()
+    }
+
+    /// Panel frame for `height`: centred, its top a quarter down `visible`, kept inside `visible`
+    /// (the top wins when the panel is taller than `visible`).
+    nonisolated static func frame(in visible: NSRect, height: CGFloat) -> NSRect {
+        var y = visible.maxY - visible.height / 4 - height
+        if y < visible.minY {
+            y = visible.minY
+        }
+        if y + height > visible.maxY {
+            y = visible.maxY - height
+        }
+        return NSRect(x: visible.midX - Theme.panelWidth / 2, y: y, width: Theme.panelWidth, height: height)
     }
 
     private func focusSearchField() {

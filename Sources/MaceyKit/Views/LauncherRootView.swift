@@ -15,7 +15,12 @@ struct LauncherRootView: View {
                 .frame(minHeight: overlayMinimumHeight, alignment: .top)
                 .overlay(alignment: .bottomTrailing) { actionsOverlay }
             Rectangle().fill(Theme.divider).frame(height: 1)
-            FooterBar(screenTitle: model.top.title, primaryTitle: primaryTitle, alternateTitle: alternateTitle)
+            FooterBar(
+                screenTitle: model.top.title,
+                primaryTitle: primaryTitle,
+                alternateTitle: alternateTitle,
+                shortcuts: model.top.selectedResult == nil ? [] : model.top.shortcuts
+            )
         }
         .frame(width: Theme.panelWidth)
         .fixedSize(horizontal: false, vertical: true)
@@ -72,6 +77,14 @@ struct LauncherRootView: View {
             )
         } else if let askScreen = model.top as? AskAIScreenModel {
             AskAIView(model: model, screen: askScreen)
+        } else if let clipScreen = model.top as? ClipboardScreenModel {
+            ClipboardView(model: model, screen: clipScreen)
+        } else if let snippetsScreen = model.top as? SnippetsScreenModel {
+            SnippetsView(model: model, screen: snippetsScreen)
+        } else if let editor = model.top as? SnippetEditorModel {
+            SnippetEditorView(model: model, editor: editor)
+        } else if let windowsScreen = model.top as? WindowsScreenModel {
+            WindowsView(model: model, screen: windowsScreen)
         }
     }
 

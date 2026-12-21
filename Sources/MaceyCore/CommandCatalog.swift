@@ -3,6 +3,7 @@ import Foundation
 public enum CommandTarget: Hashable, Sendable {
     case screen(ScreenID)
     case webSearch
+    case windowLayout(WindowLayout)
 }
 
 public struct CommandDescriptor: Hashable, Sendable, Identifiable {
@@ -15,6 +16,8 @@ public struct CommandDescriptor: Hashable, Sendable, Identifiable {
     public let target: CommandTarget
     public let listedInRoot: Bool
     public let usableAsFallback: Bool
+    /// Whether the empty root query lists it under Commands (it also needs `listedInRoot`).
+    public let listedWhenEmpty: Bool
 
     public init(
         id: String,
@@ -25,7 +28,8 @@ public struct CommandDescriptor: Hashable, Sendable, Identifiable {
         tintHex: String,
         target: CommandTarget,
         listedInRoot: Bool,
-        usableAsFallback: Bool
+        usableAsFallback: Bool,
+        listedWhenEmpty: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -36,6 +40,7 @@ public struct CommandDescriptor: Hashable, Sendable, Identifiable {
         self.target = target
         self.listedInRoot = listedInRoot
         self.usableAsFallback = usableAsFallback
+        self.listedWhenEmpty = listedWhenEmpty
     }
 
     public func effect(query: String) -> ActionEffect {
@@ -48,6 +53,8 @@ public struct CommandDescriptor: Hashable, Sendable, Identifiable {
             )
             let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
             return .open(URL(string: "https://www.google.com/search?q=\(encoded)")!)
+        case .windowLayout(let layout):
+            return .windowLayout(layout)
         }
     }
 }
@@ -65,7 +72,60 @@ public enum CommandCatalog {
         usableAsFallback: true
     )
 
-    public static let all: [CommandDescriptor] = [askAI] + phase1
+    public static let clipboardHistory = CommandDescriptor(
+        id: "macey.clipboard-history",
+        title: "Clipboard History",
+        subtitle: "Browse and paste past copies",
+        alias: "cb",
+        symbol: "clipboard",
+        tintHex: "#a8482a",
+        target: .screen(.clipboardHistory),
+        listedInRoot: true,
+        usableAsFallback: false
+    )
+
+    public static let snippets = CommandDescriptor(
+        id: "macey.snippets",
+        title: "Search Snippets",
+        subtitle: "Insert saved text by keyword",
+        alias: "sn",
+        symbol: "text.alignleft",
+        tintHex: "#6b4fc4",
+        target: .screen(.snippets),
+        listedInRoot: true,
+        usableAsFallback: false
+    )
+
+    public static let windowManagement = CommandDescriptor(
+        id: "macey.window-management",
+        title: "Window Management",
+        subtitle: "Arrange the frontmost window",
+        alias: "win",
+        symbol: "macwindow",
+        tintHex: "#1f7a54",
+        target: .screen(.windowManagement),
+        listedInRoot: true,
+        usableAsFallback: false
+    )
+
+    /// One root command per layout, in `WindowLayout.allCases` order; found by search, not listed when empty.
+    public static let windowLayouts: [CommandDescriptor] = WindowLayout.allCases.map { layout in
+        CommandDescriptor(
+            id: layout.commandID,
+            title: layout.title,
+            subtitle: "Window Management",
+            alias: layout.alias,
+            symbol: layout.symbol,
+            tintHex: "#1f7a54",
+            target: .windowLayout(layout),
+            listedInRoot: true,
+            usableAsFallback: false,
+            listedWhenEmpty: false
+        )
+    }
+
+    public static let all: [CommandDescriptor] = [clipboardHistory, snippets, askAI, windowManagement]
+        + windowLayouts + phase1
 
     public static let phase1: [CommandDescriptor] = [
         CommandDescriptor(

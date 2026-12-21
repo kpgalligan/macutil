@@ -9,6 +9,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panelController: PanelController?
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem?
+    private var pasteboardWatcher: PasteboardWatcher?
+    private var snippetExpander: SnippetExpander?
+    private var windowHotKeys: WindowHotKeys?
 
     public override init() {
         super.init()
@@ -17,15 +20,40 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         let usage = UsageStore()
         let files = SpotlightFileSearch()
-        let performer = SystemActionPerformer()
         let keys = KeychainAPIKeyStore()
         let ai = SlaudeAIService()
+        let clipboard = SystemClipboard()
+        let clipboardStore = ClipboardStore()
+        let frontApps = FrontAppTracker()
+        let permission = SystemAccessibilityPermission()
+        let windowManager = WindowManager(access: SystemWindowAccess(), permission: permission)
+        let hotKeys = WindowHotKeys(manager: windowManager, frontApps: frontApps)
+        hotKeys.refresh()
+        windowHotKeys = hotKeys
+        let performer = SystemActionPerformer(applyLayout: { layout in
+            windowManager.perform(layout, on: frontApps.current)
+        })
+        let paster = SystemPaster()
+        let watcher = PasteboardWatcher(clipboard: clipboard, store: clipboardStore, frontApps: frontApps)
+        watcher.start()
+        pasteboardWatcher = watcher
+        let snippetStore = SnippetStore()
+        let inserter = SnippetInserter(clipboard: clipboard, typer: paster)
+        let expander = SnippetExpander(
+            store: snippetStore,
+            inserter: inserter,
+            monitor: SystemKeystrokeMonitor(),
+            permission: permission
+        )
+        expander.refresh()
+        snippetExpander = expander
         let root = RootScreenModel(
             indexer: AppIndexer(),
             catalog: CommandCatalog.all,
             files: files,
             usage: usage
         )
+        weak var weakModel: LauncherModel?
         let model = LauncherModel(
             root: root,
             performer: performer,
@@ -36,9 +64,47 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 return FileSearchScreenModel(query: query, files: files)
             case .askAI:
                 return AskAIScreenModel(query: query, service: ai, keys: keys, performer: performer)
+            case .clipboardHistory:
+                return ClipboardScreenModel(
+                    query: query,
+                    store: clipboardStore,
+                    clipboard: clipboard,
+                    frontApps: frontApps,
+                    permission: permission,
+                    paster: paster
+                )
+            case .snippets:
+                return SnippetsScreenModel(
+                    query: query,
+                    store: snippetStore,
+                    inserter: inserter,
+                    expander: expander,
+                    frontApps: frontApps,
+                    permission: permission
+                )
+            case .snippetEditor:
+                return SnippetEditorModel(snippetID: UUID(uuidString: query), store: snippetStore) { savedID in
+                    guard let model = weakModel else { return }
+                    model.pop()
+                    if let savedID, let list = model.top as? SnippetsScreenModel {
+                        list.select(id: savedID)
+                    }
+                }
+            case .windowManagement:
+                return WindowsScreenModel(
+                    query: query,
+                    manager: windowManager,
+                    hotKeys: hotKeys,
+                    frontApps: frontApps,
+                    permission: permission
+                )
             default:
                 return nil
             }
+        }
+        weakModel = model
+        model.onShow = { [weak expander] in
+            expander?.handle(.boundary)
         }
         let panelController = PanelController(model: model)
         self.model = model

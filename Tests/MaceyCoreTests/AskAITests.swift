@@ -123,7 +123,7 @@ struct AskAITests {
     @Test func commandsListAskAIBeforeSearchFiles() {
         let result = sections(search.content(for: "", files: [], now: now))
         let commands = result.first { $0.title == "Commands" }
-        #expect(commands?.results.map(\.id) == ["macey.ask-ai", "macey.file-search"])
+        #expect(commands?.results.map(\.id) == ["macey.clipboard-history", "macey.snippets", "macey.ask-ai", "macey.window-management", "macey.file-search"])
     }
 
     @Test func fallbacksStartWithAskAI() {

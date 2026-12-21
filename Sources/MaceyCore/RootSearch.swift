@@ -92,7 +92,7 @@ public struct RootSearch: Sendable {
         if !suggestions.isEmpty {
             sections.append(ResultSection(title: "Suggestions", results: suggestions))
         }
-        let listed = commands.filter(\.listedInRoot).map(SearchResult.command)
+        let listed = commands.filter { $0.listedInRoot && $0.listedWhenEmpty }.map(SearchResult.command)
         if !listed.isEmpty {
             sections.append(ResultSection(title: "Commands", results: listed))
         }
@@ -137,16 +137,20 @@ extension SearchResult {
     }
 
     public static func command(_ command: CommandDescriptor) -> SearchResult {
-        SearchResult(
+        let action: ResultAction
+        if case .windowLayout = command.target {
+            action = ResultAction(id: "run-command", title: "Run Command", effect: command.effect(query: ""))
+        } else {
+            action = ResultAction(id: "open-command", title: "Open Command", effect: command.effect(query: ""))
+        }
+        return SearchResult(
             id: command.id,
             title: command.title,
             subtitle: command.subtitle,
             kind: .command,
             alias: command.alias,
             icon: .symbol(name: command.symbol, tintHex: command.tintHex),
-            actions: [
-                ResultAction(id: "open-command", title: "Open Command", effect: command.effect(query: "")),
-            ]
+            actions: [action]
         )
     }
 

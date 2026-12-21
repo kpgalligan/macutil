@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Footer: accent badge and screen title on the left, Return, Cmd Return and Cmd K hints on the right.
+/// Footer: accent badge and screen title on the left, Return, Cmd Return, screen shortcut and Cmd K
+/// hints on the right.
 struct FooterBar: View {
     let screenTitle: String
     let primaryTitle: String?
     let alternateTitle: String?
+    let shortcuts: [ScreenShortcut]
 
     var body: some View {
         HStack(spacing: 16) {
@@ -33,6 +35,15 @@ struct FooterBar: View {
                     HStack(spacing: 6) {
                         Text(alternateTitle)
                         Keycap(label: "Cmd Return")
+                    }
+                    Rectangle()
+                        .fill(Theme.panelBorder)
+                        .frame(width: 1, height: 16)
+                }
+                ForEach(shortcuts, id: \.key) { shortcut in
+                    HStack(spacing: 6) {
+                        Text(shortcut.title)
+                        Keycap(label: "Cmd \(shortcut.key.uppercased())")
                     }
                     Rectangle()
                         .fill(Theme.panelBorder)

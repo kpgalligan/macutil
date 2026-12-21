@@ -22,9 +22,26 @@ public protocol ScreenModel: AnyObject, Observable {
     func perform(command: String)
     /// Called once when the screen leaves the stack.
     func teardown()
+    /// Cmd-letter shortcuts for actions on `selectedResult`, shown in the footer.
+    var shortcuts: [ScreenShortcut] { get }
+}
+
+/// A Cmd-letter key that performs `action` on the top screen's selected result.
+public struct ScreenShortcut: Hashable, Sendable {
+    /// One lowercase letter, pressed with Command.
+    public let key: String
+    public let title: String
+    public let action: ResultAction
+
+    public init(key: String, title: String, action: ResultAction) {
+        self.key = key
+        self.title = title
+        self.action = action
+    }
 }
 
 extension ScreenModel {
+    public var shortcuts: [ScreenShortcut] { [] }
     public var alternateAction: ResultAction? { nil }
     public func perform(command: String) {}
     public func teardown() {}
@@ -46,6 +63,8 @@ public final class LauncherModel {
     public private(set) var stack: [any ScreenModel]
     public private(set) var actionSelection = 0
     @ObservationIgnored public var onDismiss: (@MainActor () -> Void)?
+    /// Called at the start of every `prepareForShow()`.
+    @ObservationIgnored public var onShow: (@MainActor () -> Void)?
 
     private var overlayVisible = false
 
@@ -109,6 +128,9 @@ public final class LauncherModel {
             push(screen, query: query)
         case .screenCommand(let id):
             top.perform(command: id)
+        case .dismissingCommand(let id):
+            top.perform(command: id)
+            onDismiss?()
         default:
             performer.perform(action.effect)
             if result.id != SearchResult.calculatorID {
@@ -118,12 +140,29 @@ public final class LauncherModel {
         }
     }
 
+    /// Cmd-letter: performs the top screen's shortcut for `key` on its selected result.
+    @discardableResult
+    public func performShortcut(_ key: String) -> Bool {
+        guard let result = top.selectedResult,
+              let shortcut = top.shortcuts.first(where: { $0.key == key })
+        else { return false }
+        perform(shortcut.action, on: result)
+        return true
+    }
+
+    /// Hides the action list and removes the top screen unless it is the root.
+    public func pop() {
+        actionsVisible = false
+        guard stack.count > 1 else { return }
+        let removed = stack.removeLast()
+        removed.teardown()
+    }
+
     public func escape() {
         if actionsVisible {
             actionsVisible = false
         } else if stack.count > 1 {
-            let removed = stack.removeLast()
-            removed.teardown()
+            pop()
         } else if !top.query.isEmpty {
             top.query = ""
         } else {
@@ -144,6 +183,7 @@ public final class LauncherModel {
             let question = root.query.trimmingCharacters(in: .whitespacesAndNewlines)
             push(.askAI, query: question)
         } else {
+            actionsVisible = false
             top.perform(command: ScreenCommand.tab)
         }
     }
@@ -160,6 +200,7 @@ public final class LauncherModel {
     }
 
     public func prepareForShow() {
+        onShow?()
         popToRoot()
         root.query = ""
         actionsVisible = false

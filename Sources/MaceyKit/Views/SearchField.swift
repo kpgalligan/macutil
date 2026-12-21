@@ -7,6 +7,8 @@ import SwiftUI
 final class LauncherTextField: NSTextField {
     var onToggleActions: (() -> Void)?
     var onAlternate: (() -> Void)?
+    /// Gets a single letter pressed with exactly Command; returns whether it was handled.
+    var onShortcut: ((String) -> Bool)?
     var wantsFocus = true
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -17,6 +19,13 @@ final class LauncherTextField: NSTextField {
         }
         if modifiers == .command, event.keyCode == 36 || event.keyCode == 76 {
             onAlternate?()
+            return true
+        }
+        if modifiers == .command,
+           let key = event.charactersIgnoringModifiers?.lowercased(),
+           key.count == 1,
+           key.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) }),
+           onShortcut?(key) == true {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -36,6 +45,7 @@ struct SearchTextField: NSViewRepresentable {
     let text: String
     let placeholder: String
     let wantsFocus: Bool
+    let screenDepth: Int
 
     func makeCoordinator() -> Coordinator {
         Coordinator(model: model)
@@ -63,8 +73,12 @@ struct SearchTextField: NSViewRepresentable {
         field.onAlternate = { [weak coordinator = context.coordinator] in
             coordinator?.model.performAlternate()
         }
+        field.onShortcut = { [weak coordinator = context.coordinator] key in
+            coordinator?.model.performShortcut(key) ?? false
+        }
         field.wantsFocus = wantsFocus
         context.coordinator.wantsFocus = wantsFocus
+        context.coordinator.screenDepth = screenDepth
         return field
     }
 
@@ -77,13 +91,14 @@ struct SearchTextField: NSViewRepresentable {
             field.placeholderAttributedString = placeholderString(placeholder)
         }
         field.wantsFocus = wantsFocus
-        if wantsFocus, !context.coordinator.wantsFocus {
+        if wantsFocus, !context.coordinator.wantsFocus || screenDepth != context.coordinator.screenDepth {
             DispatchQueue.main.async { [weak field] in
-                guard let field else { return }
+                guard let field, field.currentEditor() == nil else { return }
                 field.window?.makeFirstResponder(field)
             }
         }
         context.coordinator.wantsFocus = wantsFocus
+        context.coordinator.screenDepth = screenDepth
     }
 
     private func placeholderString(_ text: String) -> NSAttributedString {
@@ -100,6 +115,7 @@ struct SearchTextField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var model: LauncherModel
         var wantsFocus = false
+        var screenDepth = 0
 
         init(model: LauncherModel) {
             self.model = model
@@ -177,7 +193,8 @@ struct SearchBar: View {
                 model: model,
                 text: model.query,
                 placeholder: model.top.placeholder,
-                wantsFocus: askScreen.map { $0.focus == .question } ?? true
+                wantsFocus: searchFieldWantsFocus,
+                screenDepth: model.stack.count
             )
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
@@ -201,5 +218,15 @@ struct SearchBar: View {
         }
         .padding(.horizontal, Theme.searchBarPadding)
         .frame(height: Theme.searchBarHeight)
+    }
+
+    private var searchFieldWantsFocus: Bool {
+        if let askScreen = model.top as? AskAIScreenModel {
+            return askScreen.focus == .question
+        }
+        if let editor = model.top as? SnippetEditorModel {
+            return editor.focus == .name
+        }
+        return true
     }
 }
