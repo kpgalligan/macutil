@@ -170,6 +170,9 @@ public enum Theme {
     public static let windowGlyphWidth: CGFloat = 22
     public static let windowGlyphHeight: CGFloat = 16
 
+    // Settings
+    public static let settingsWidth: CGFloat = 520
+
     // Text and accent
     public static let primaryText = Color(hex: "#f2f2f3")
     public static let secondaryText = Color(hex: "#a1a1a8")

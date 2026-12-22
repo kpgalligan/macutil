@@ -7,10 +7,16 @@ import MaceyCore
 public final class SystemActionPerformer: ActionPerforming {
     private let pasteboard: NSPasteboard
     private let applyLayout: (@MainActor (WindowLayout) -> Void)?
+    private let openSettings: (@MainActor () -> Void)?
 
-    public init(pasteboard: NSPasteboard = .general, applyLayout: (@MainActor (WindowLayout) -> Void)? = nil) {
+    public init(
+        pasteboard: NSPasteboard = .general,
+        applyLayout: (@MainActor (WindowLayout) -> Void)? = nil,
+        openSettings: (@MainActor () -> Void)? = nil
+    ) {
         self.pasteboard = pasteboard
         self.applyLayout = applyLayout
+        self.openSettings = openSettings
     }
 
     public func perform(_ effect: ActionEffect) {
@@ -25,6 +31,8 @@ public final class SystemActionPerformer: ActionPerforming {
             pasteboard.setString("1", forType: SystemClipboard.ownWriteType)
         case .windowLayout(let layout):
             applyLayout?(layout)
+        case .openSettings:
+            openSettings?()
         case .pushScreen, .screenCommand, .dismissingCommand:
             break
         }

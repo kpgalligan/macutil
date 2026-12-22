@@ -1,13 +1,14 @@
 import AppKit
-import Carbon.HIToolbox
 import MaceyCore
 
-/// Wires services, the launcher panel, the Option-Space hotkey, the main menu and the status item.
+/// Wires services, the launcher panel, the action hotkeys, the Settings window, the main menu and the status item.
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: LauncherModel?
     private var panelController: PanelController?
-    private var hotKey: GlobalHotKey?
+    private var hotKeySettings: HotKeySettings?
+    private var settingsModel: SettingsModel?
+    private var settingsWindow: SettingsWindowController?
     private var statusItem: NSStatusItem?
     private var pasteboardWatcher: PasteboardWatcher?
     private var snippetExpander: SnippetExpander?
@@ -30,9 +31,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let hotKeys = WindowHotKeys(manager: windowManager, frontApps: frontApps)
         hotKeys.refresh()
         windowHotKeys = hotKeys
-        let performer = SystemActionPerformer(applyLayout: { layout in
-            windowManager.perform(layout, on: frontApps.current)
-        })
+        let performer = SystemActionPerformer(
+            applyLayout: { layout in
+                windowManager.perform(layout, on: frontApps.current)
+            },
+            openSettings: { [weak self] in
+                self?.settingsWindow?.show()
+            }
+        )
         let paster = SystemPaster()
         let watcher = PasteboardWatcher(clipboard: clipboard, store: clipboardStore, frontApps: frontApps)
         watcher.start()
@@ -47,6 +53,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         expander.refresh()
         snippetExpander = expander
+        let actionHotKeys = HotKeySettings()
+        hotKeySettings = actionHotKeys
+        let settingsModel = SettingsModel(
+            hotKeys: actionHotKeys,
+            clipboardStore: clipboardStore,
+            expander: expander,
+            windowHotKeys: hotKeys,
+            permission: permission,
+            keys: keys
+        )
+        self.settingsModel = settingsModel
+        settingsWindow = SettingsWindowController(model: settingsModel)
         let root = RootScreenModel(
             indexer: AppIndexer(),
             catalog: CommandCatalog.all,
@@ -113,11 +131,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         installStatusItem()
 
-        hotKey = GlobalHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)) { [weak panelController] in
-            panelController?.toggle()
+        actionHotKeys.onFire = { [weak panelController] action in
+            switch action {
+            case .launcher:
+                panelController?.toggle()
+            case .clipboardHistory:
+                panelController?.toggle(screen: .clipboardHistory)
+            }
         }
-        if hotKey == nil {
-            NSLog("Macey: could not register Option-Space")
+        actionHotKeys.refresh()
+        for action in HotKeyAction.allCases where actionHotKeys.unavailable.contains(action) {
+            NSLog("Macey: could not register the \(action.title) hotkey")
         }
 
         Task { await root.refreshApps() }
@@ -127,11 +151,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         panelController?.show()
     }
 
+    @objc private func showSettings(_ sender: Any?) {
+        settingsWindow?.show()
+    }
+
+    private func settingsMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Settings\u{2026}", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        item.target = self
+        return item
+    }
+
     private func installMainMenu() {
         let mainMenu = NSMenu()
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Macey")
+        appMenu.addItem(settingsMenuItem())
+        appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "Quit Macey",
             action: #selector(NSApplication.terminate(_:)),
@@ -156,6 +192,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
 
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        let close = windowMenu.addItem(
+            withTitle: "Close Window",
+            action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w"
+        )
+        close.target = nil
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
         NSApp.mainMenu = mainMenu
     }
 
@@ -167,6 +214,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let show = NSMenuItem(title: "Show Macey", action: #selector(showMacey(_:)), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
+        menu.addItem(settingsMenuItem())
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Quit Macey",

@@ -37,6 +37,8 @@ public enum ActionEffect: Hashable, Sendable {
     case dismissingCommand(String)
     /// Performed by `ActionPerforming`; records usage and dismisses.
     case windowLayout(WindowLayout)
+    /// Performed by `ActionPerforming`; records usage and dismisses.
+    case openSettings
 }
 
 public struct ResultAction: Hashable, Sendable, Identifiable {

@@ -4,6 +4,7 @@ public enum CommandTarget: Hashable, Sendable {
     case screen(ScreenID)
     case webSearch
     case windowLayout(WindowLayout)
+    case settings
 }
 
 public struct CommandDescriptor: Hashable, Sendable, Identifiable {
@@ -55,6 +56,8 @@ public struct CommandDescriptor: Hashable, Sendable, Identifiable {
             return .open(URL(string: "https://www.google.com/search?q=\(encoded)")!)
         case .windowLayout(let layout):
             return .windowLayout(layout)
+        case .settings:
+            return .openSettings
         }
     }
 }
@@ -108,6 +111,20 @@ public enum CommandCatalog {
         usableAsFallback: false
     )
 
+    /// Found by search, not listed when empty.
+    public static let settings = CommandDescriptor(
+        id: "macey.settings",
+        title: "Macey Settings",
+        subtitle: "Hotkeys, features and Ask AI",
+        alias: "set",
+        symbol: "gearshape",
+        tintHex: "#5b6472",
+        target: .settings,
+        listedInRoot: true,
+        usableAsFallback: false,
+        listedWhenEmpty: false
+    )
+
     /// One root command per layout, in `WindowLayout.allCases` order; found by search, not listed when empty.
     public static let windowLayouts: [CommandDescriptor] = WindowLayout.allCases.map { layout in
         CommandDescriptor(
@@ -125,7 +142,7 @@ public enum CommandCatalog {
     }
 
     public static let all: [CommandDescriptor] = [clipboardHistory, snippets, askAI, windowManagement]
-        + windowLayouts + phase1
+        + windowLayouts + phase1 + [settings]
 
     public static let phase1: [CommandDescriptor] = [
         CommandDescriptor(

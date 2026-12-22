@@ -1,4 +1,5 @@
 import AppKit
+import MaceyCore
 import SwiftUI
 
 /// Borderless, non-activating floating panel that can take key focus and hides when it loses it.
@@ -68,12 +69,22 @@ public final class PanelController {
         }
     }
 
-    public func show() {
-        model.prepareForShow()
+    /// Hides the panel when it already shows `screen`, else shows it there.
+    public func toggle(screen: ScreenID) {
+        if panel.isVisible, model.topScreenID == screen {
+            hide()
+        } else {
+            show(screen: screen)
+        }
+    }
+
+    /// Shows the panel on the root, or on `screen`; also moves an already visible panel there.
+    public func show(screen: ScreenID? = nil) {
+        model.prepareForShow(opening: screen)
 
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        if let visible = screen?.visibleFrame {
+        let display = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        if let visible = display?.visibleFrame {
             visibleFrame = visible
             panel.setFrame(Self.frame(in: visible, height: contentHeight), display: true)
         }

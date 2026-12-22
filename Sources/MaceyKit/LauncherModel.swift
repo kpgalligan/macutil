@@ -63,10 +63,12 @@ public final class LauncherModel {
     public private(set) var stack: [any ScreenModel]
     public private(set) var actionSelection = 0
     @ObservationIgnored public var onDismiss: (@MainActor () -> Void)?
-    /// Called at the start of every `prepareForShow()`.
+    /// Called at the start of every `prepareForShow(opening:)`.
     @ObservationIgnored public var onShow: (@MainActor () -> Void)?
 
     private var overlayVisible = false
+    /// The id of each screen above the root, in `stack` order.
+    private var pushedIDs: [ScreenID] = []
 
     public init(
         root: RootScreenModel,
@@ -83,6 +85,11 @@ public final class LauncherModel {
 
     public var top: any ScreenModel {
         stack.last ?? root
+    }
+
+    /// The top screen's id, nil on the root.
+    public var topScreenID: ScreenID? {
+        pushedIDs.last
     }
 
     /// Whether the Cmd K action list is shown. Every change resets `actionSelection`;
@@ -155,6 +162,7 @@ public final class LauncherModel {
         actionsVisible = false
         guard stack.count > 1 else { return }
         let removed = stack.removeLast()
+        pushedIDs.removeLast()
         removed.teardown()
     }
 
@@ -174,6 +182,7 @@ public final class LauncherModel {
         actionsVisible = false
         if let model = makeScreen(screen, query) {
             stack.append(model)
+            pushedIDs.append(screen)
         }
     }
 
@@ -199,18 +208,23 @@ public final class LauncherModel {
         popToRoot()
     }
 
-    public func prepareForShow() {
+    /// Resets to an empty root, then pushes `screen` when given.
+    public func prepareForShow(opening screen: ScreenID? = nil) {
         onShow?()
         popToRoot()
         root.query = ""
         actionsVisible = false
         let root = self.root
         Task { await root.refreshApps() }
+        if let screen {
+            push(screen, query: "")
+        }
     }
 
     private func popToRoot() {
         let removed = stack.dropFirst()
         stack = [root]
+        pushedIDs = []
         for screen in removed.reversed() {
             screen.teardown()
         }

@@ -214,4 +214,31 @@ struct LauncherModelTests {
         #expect(root.query == "")
         #expect(!model.actionsVisible)
     }
+
+    @Test func prepareForShowOpensAScreen() {
+        model.query = "zzqx"
+        #expect(model.topScreenID == nil)
+
+        model.prepareForShow(opening: .fileSearch)
+
+        #expect(model.stack.count == 2)
+        #expect(model.top is FileSearchScreenModel)
+        #expect(model.topScreenID == .fileSearch)
+        #expect(model.top.query == "")
+        #expect(root.query == "")
+
+        model.pop()
+        #expect(model.stack.count == 1)
+        #expect(model.topScreenID == nil)
+    }
+
+    @Test func prepareForShowClearsTheTopScreenID() {
+        model.prepareForShow(opening: .fileSearch)
+        model.prepareForShow(opening: .fileSearch)
+        #expect(model.stack.count == 2)
+
+        model.prepareForShow()
+        #expect(model.stack.count == 1)
+        #expect(model.topScreenID == nil)
+    }
 }
