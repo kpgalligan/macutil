@@ -94,7 +94,11 @@ struct AskAITests {
     @Test func unknownModelGivesDefault() {
         #expect(AIModelCatalog.model(id: "nope").id == AIModelCatalog.defaultID)
         #expect(AIModelCatalog.model(id: "claude-haiku-5-5").name == "Claude Haiku 5.5")
-        #expect(AIModelCatalog.all.first?.id == "claude-opus-5-5")
+        #expect(AIModelCatalog.defaultID == "claude-opus-5-6")
+        #expect(AIModelCatalog.all.map(\.id) == [
+            "claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5",
+            "claude-opus-5-5", "claude-sonnet-5-5",
+        ])
     }
 
     // MARK: Root search with the full catalog

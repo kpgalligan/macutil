@@ -222,7 +222,8 @@ struct AskAIScreenModelTests {
 
         let middle = [
             "continue-in-chat", "new-chat",
-            "model:claude-fable-5-2", "model:claude-sonnet-5-5", "model:claude-haiku-5-5",
+            "model:claude-fable-5-2", "model:claude-sonnet-5-6", "model:claude-haiku-5-5",
+            "model:claude-opus-5-5", "model:claude-sonnet-5-5",
             "remove-key",
         ]
         #expect(actionIDs(screen) == ["stop"] + middle)
@@ -233,8 +234,8 @@ struct AskAIScreenModelTests {
 
         let finished = actionIDs(screen)
         #expect(finished.first == "copy-answer")
-        #expect(Array(finished.dropFirst().prefix(6)) == middle)
-        #expect(finished.count == 8)
+        #expect(Array(finished.dropFirst().prefix(middle.count)) == middle)
+        #expect(finished.count == middle.count + 2)
         #expect(finished.last == "copy-code")
 
         screen.perform(command: AskAICommand.copyCode)

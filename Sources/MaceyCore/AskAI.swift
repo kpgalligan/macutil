@@ -12,13 +12,15 @@ public struct AIModel: Hashable, Sendable, Identifiable {
 
 public enum AIModelCatalog {
     public static let all: [AIModel] = [
-        AIModel(id: "claude-opus-5-5", name: "Claude Opus 5.5"),
+        AIModel(id: "claude-opus-5-6", name: "Claude Opus 5.6"),
         AIModel(id: "claude-fable-5-2", name: "Claude Fable 5.2"),
-        AIModel(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5"),
+        AIModel(id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6"),
         AIModel(id: "claude-haiku-5-5", name: "Claude Haiku 5.5"),
+        AIModel(id: "claude-opus-5-5", name: "Claude Opus 5.5"),
+        AIModel(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5"),
     ]
 
-    public static let defaultID = "claude-opus-5-5"
+    public static let defaultID = "claude-opus-5-6"
 
     /// The model with `id`; an unknown id gives the default model.
     public static func model(id: String) -> AIModel {
