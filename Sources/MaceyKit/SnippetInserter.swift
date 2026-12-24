@@ -8,7 +8,7 @@ public final class SnippetInserter {
     private let typer: any SnippetTyping
     private let calendar: Calendar
     private let now: @MainActor () -> Date
-    /// The clipboard's change count after Macey's last snippet write, and the user's text before it.
+    /// The clipboard's change count after Cut and Run's last snippet write, and the user's text before it.
     private var lastWrite: (changeCount: Int, userText: String)?
 
     public init(

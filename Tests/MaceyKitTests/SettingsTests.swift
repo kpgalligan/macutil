@@ -530,7 +530,7 @@ struct SettingsModelTests {
     @Test func noticesExplainWhyAHotkeyWasNotSet() {
         model.beginRecording(.clipboardHistory)
         model.finishRecording(HotKeyAction.launcher.defaultHotKey!)
-        #expect(model.hotKeyNotice(for: .clipboardHistory) == "Already used by Show Macey.")
+        #expect(model.hotKeyNotice(for: .clipboardHistory) == "Already used by Show Cut and Run.")
         #expect(model.hotKeyNotice(for: .launcher) == nil)
         #expect(model.conflict == nil)
 
@@ -605,7 +605,7 @@ struct SettingsModelTests {
         model.finishRecording(HotKeyAction.clipboardHistory.defaultHotKey!)
         model.restoreDefault(.clipboardHistory)
         #expect(hotKeys.hotKey(for: .clipboardHistory) == nil)
-        #expect(model.hotKeyNotice(for: .clipboardHistory) == "Already used by Show Macey.")
+        #expect(model.hotKeyNotice(for: .clipboardHistory) == "Already used by Show Cut and Run.")
     }
 
     @Test func replaceMovesTheConflictingKey() {

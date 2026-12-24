@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// An app Macey can paste into.
+/// An app Cut and Run can paste into.
 public struct FrontApp: Hashable, Sendable {
     public let name: String
     public let bundleID: String?
@@ -15,13 +15,13 @@ public struct FrontApp: Hashable, Sendable {
     }
 }
 
-/// The last active app that is not Macey.
+/// The last active app that is not Cut and Run.
 @MainActor
 public protocol FrontAppProviding: AnyObject {
     var current: FrontApp? { get }
 }
 
-/// Remembers the last app other than Macey that became active.
+/// Remembers the last app other than Cut and Run that became active.
 @MainActor
 public final class FrontAppTracker: FrontAppProviding {
     private let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -59,7 +59,7 @@ public final class FrontAppTracker: FrontAppProviding {
     }
 }
 
-/// Whether Macey may post key events to other apps.
+/// Whether Cut and Run may post key events to other apps.
 @MainActor
 public protocol AccessibilityPermission: AnyObject {
     /// Never prompts.
@@ -96,7 +96,7 @@ public protocol SnippetTyping: AnyObject {
 
 @MainActor
 public final class SystemPaster: Pasting, SnippetTyping {
-    /// Set as `.eventSourceUserData` on every event Macey posts, so its own monitor can tell them apart.
+    /// Set as `.eventSourceUserData` on every event Cut and Run posts, so its own monitor can tell them apart.
     public nonisolated static let syntheticEventTag: Int64 = 0x4D43_4559
     private static let vKeyCode: CGKeyCode = 9
     private static let deleteKeyCode: CGKeyCode = 51

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Design tokens taken from the root search artboard. Macey is always dark.
+/// Design tokens taken from the root search artboard. Cut and Run is always dark.
 public enum Theme {
     // Panel
     public static let panelWidth: CGFloat = 760

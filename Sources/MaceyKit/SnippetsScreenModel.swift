@@ -142,7 +142,7 @@ public final class SnippetsScreenModel: ScreenModel {
 
     public var notice: String? {
         guard expander.isEnabled, !permission.isGranted else { return nil }
-        return "Keyword expansion needs Accessibility. Allow Macey in System Settings > Privacy & Security."
+        return "Keyword expansion needs Accessibility. Allow Cut and Run in System Settings > Privacy & Security."
     }
 
     /// Where the selected snippet's keyword expands.

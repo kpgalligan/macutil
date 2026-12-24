@@ -56,7 +56,7 @@ struct SettingsView: View {
         @Bindable var model = model
         return ScrollViewReader { proxy in
             List {
-                Section("Macey") {
+                Section("Cut and Run") {
                     hotKeyRow(.launcher)
                     commandSpaceRow
                 }
@@ -122,7 +122,7 @@ struct SettingsView: View {
 
     private var commandSpaceRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Open Macey with Cmd Space")
+            Text("Open Cut and Run with Cmd Space")
             switch model.commandSpaceStatus {
             case .heldBySystem:
                 caption(
@@ -140,7 +140,7 @@ struct SettingsView: View {
                 caption("Cmd Space is free.")
                 Button("Use Cmd Space") { model.useCommandSpace() }
             case .active:
-                caption("Macey opens with Cmd Space.")
+                caption("Cut and Run opens with Cmd Space.")
             }
         }
     }

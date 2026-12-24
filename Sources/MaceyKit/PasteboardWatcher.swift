@@ -13,12 +13,12 @@ public enum ClipboardAccessState: Sendable {
 public protocol ClipboardAccess: AnyObject {
     var changeCount: Int { get }
     var accessState: ClipboardAccessState { get }
-    /// The current contents, nil for Macey's own writes, concealed, transient or generated copies,
+    /// The current contents, nil for Cut and Run's own writes, concealed, transient or generated copies,
     /// and anything that is not files, text or an image.
     func read() -> ClipPayload?
-    /// Replaces the contents, marked as Macey's own write.
+    /// Replaces the contents, marked as Cut and Run's own write.
     func write(_ payload: ClipPayload)
-    /// The current plain text, Macey's own writes included; nil for concealed, transient or
+    /// The current plain text, Cut and Run's own writes included; nil for concealed, transient or
     /// generated copies and when there is no text.
     func currentText() -> String?
 }

@@ -9,7 +9,7 @@ public enum SettingsTab: Hashable, Sendable {
 
 /// Who has Cmd Space.
 public enum CommandSpaceStatus: Equatable, Sendable {
-    /// Macey opens with it.
+    /// Cut and Run opens with it.
     case active
     /// A macOS shortcut uses it.
     case heldBySystem
@@ -28,7 +28,7 @@ public struct HotKeyConflict: Equatable, Sendable {
 @MainActor
 @Observable
 public final class SettingsModel {
-    private static let allowAccessibility = "Allow Macey in System Settings > Privacy & Security."
+    private static let allowAccessibility = "Allow Cut and Run in System Settings > Privacy & Security."
     static let unavailableNotice = "Not available. Another app may be using it."
     public static let keyboardSettingsURL = URL(
         string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
@@ -153,7 +153,7 @@ public final class SettingsModel {
         return hotKeys.hotKey(for: .launcher) == .commandSpace ? .active : .available
     }
 
-    /// Opens Macey with Cmd Space. Does nothing while macOS holds it.
+    /// Opens Cut and Run with Cmd Space. Does nothing while macOS holds it.
     public func useCommandSpace() {
         guard commandSpaceStatus != .heldBySystem else { return }
         endRecording()

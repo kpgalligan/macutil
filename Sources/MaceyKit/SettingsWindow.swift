@@ -40,7 +40,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
         window.styleMask = [.titled, .closable, .miniaturizable]
-        window.title = "Macey Settings"
+        window.title = "Cut and Run Settings"
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.delegate = self

@@ -18,6 +18,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        AppSupport.migrateFromMacey()
         let usage = UsageStore()
         let files = SpotlightFileSearch()
         let keys = KeychainAPIKeyStore()
@@ -150,13 +151,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         hotKeys.refresh()
         for action in HotKeyAction.allCases where hotKeys.unavailable.contains(action) {
-            NSLog("Macey: could not register the \(action.title) hotkey")
+            NSLog("Cut and Run: could not register the \(action.title) hotkey")
         }
 
         Task { await root.refreshApps() }
     }
 
-    @objc private func showMacey(_ sender: Any?) {
+    @objc private func showLauncher(_ sender: Any?) {
         panelController?.show()
     }
 
@@ -174,11 +175,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let mainMenu = NSMenu()
 
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "Macey")
+        let appMenu = NSMenu(title: "Cut and Run")
         appMenu.addItem(settingsMenuItem())
         appMenu.addItem(.separator())
         appMenu.addItem(
-            withTitle: "Quit Macey",
+            withTitle: "Quit Cut and Run",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
@@ -217,16 +218,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Macey")
+        let image = NSImage(named: "MenuBarIcon")
+        image?.isTemplate = true
+        image?.accessibilityDescription = "Cut and Run"
+        item.button?.image = image
 
         let menu = NSMenu()
-        let show = NSMenuItem(title: "Show Macey", action: #selector(showMacey(_:)), keyEquivalent: "")
+        let show = NSMenuItem(title: "Show Cut and Run", action: #selector(showLauncher(_:)), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
         menu.addItem(settingsMenuItem())
         menu.addItem(.separator())
         menu.addItem(
-            withTitle: "Quit Macey",
+            withTitle: "Quit Cut and Run",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )

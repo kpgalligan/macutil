@@ -11,7 +11,7 @@ Packages/
 *.swiftpm
 
 # Xcode (the project is generated from project.yml by xcodegen)
-Macey.xcodeproj/
+*.xcodeproj/
 *.xcworkspace/
 DerivedData/
 build/

@@ -8,9 +8,7 @@ import Observation
 @MainActor
 @Observable
 public final class ClipboardStore {
-    public nonisolated static let defaultDirectory: URL = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Macey", isDirectory: true)
+    public nonisolated static let defaultDirectory: URL = AppSupport.directory
         .appendingPathComponent("Clipboard", isDirectory: true)
     public static let enabledDefaultsKey = "clipboard.enabled"
     public static let maxImageBytes = 10_000_000
@@ -74,7 +72,7 @@ public final class ClipboardStore {
             do {
                 try writeImageIfAbsent(png, name: name)
             } catch {
-                NSLog("Macey: could not save clipboard image: \(error)")
+                NSLog("Cut and Run: could not save clipboard image: \(error)")
                 return
             }
             item = ClipItem(
@@ -157,7 +155,7 @@ public final class ClipboardStore {
             let data = try JSONEncoder().encode(history)
             try data.write(to: historyURL, options: .atomic)
         } catch {
-            NSLog("Macey: could not save clipboard history: \(error)")
+            NSLog("Cut and Run: could not save clipboard history: \(error)")
         }
     }
 }

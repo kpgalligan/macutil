@@ -82,9 +82,9 @@ public final class ClipboardScreenModel: ScreenModel {
         guard store.isEnabled else { return nil }
         switch clipboard.accessState {
         case .denied:
-            return "macOS is blocking Macey from reading the clipboard. Allow it in System Settings > Privacy & Security."
+            return "macOS is blocking Cut and Run from reading the clipboard. Allow it in System Settings > Privacy & Security."
         case .asks:
-            return "macOS may ask before Macey reads a copy. Choose Allow in System Settings > Privacy & Security to stop the alerts."
+            return "macOS may ask before Cut and Run reads a copy. Choose Allow in System Settings > Privacy & Security to stop the alerts."
         case .allowed:
             return nil
         }

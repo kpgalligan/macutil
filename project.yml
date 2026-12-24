@@ -1,13 +1,13 @@
-name: Macey
+name: CutAndRun
 options:
-  bundleIdPrefix: dev.macey
+  bundleIdPrefix: com.kgalligan
   deploymentTarget:
     macOS: "14.0"
 packages:
   MaceyPackage:
     path: .
 targets:
-  Macey:
+  CutAndRun:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
@@ -18,8 +18,10 @@ targets:
         product: MaceyKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.macey.Macey
-        PRODUCT_NAME: Macey
+        PRODUCT_BUNDLE_IDENTIFIER: com.kgalligan.CutAndRun
+        PRODUCT_NAME: "Cut and Run"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 Boppa Llewyn."
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSUIElement: YES
@@ -28,7 +30,7 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         SWIFT_VERSION: "6.0"
 schemes:
-  Macey:
+  CutAndRun:
     build:
       targets:
-        Macey: all
+        CutAndRun: all

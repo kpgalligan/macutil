@@ -32,7 +32,7 @@ struct AskAIView: View {
             Text("Add your Anthropic API key")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.primaryText)
-            Text("Macey stores it in your Keychain and sends it only to api.anthropic.com.")
+            Text("Cut and Run stores it in your Keychain and sends it only to api.anthropic.com.")
                 .font(.system(size: Theme.captionFontSize))
                 .foregroundStyle(Theme.secondaryText)
             AuxTextField(

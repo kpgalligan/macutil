@@ -9,7 +9,7 @@ public final class RootScreenModel: ScreenModel {
     public static let fileLimit = 5
     public static let debounce: Duration = .milliseconds(150)
 
-    public let title = "Macey"
+    public let title = "Cut and Run"
     public let placeholder = "Search apps, files and commands"
 
     @ObservationIgnored private let indexer: AppIndexer

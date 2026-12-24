@@ -2,7 +2,9 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Macey is a macOS 14+ menu bar launcher (Raycast-style): app/file/command search, calculator, clipboard history, snippets, window management and Ask AI. Swift 6 language mode, AppKit shell with SwiftUI content.
+Cut and Run is a macOS 14+ menu bar launcher (Raycast-style): app/file/command search, calculator, clipboard history, snippets, window management and Ask AI. Swift 6 language mode, AppKit shell with SwiftUI content.
+
+The app was called Macey. In anything a person reads, write "Cut and Run", never "Cut & Run". The `MaceyKit`/`MaceyCore` modules, `macey.*` command IDs (saved in usage history and hotkey settings) and the Keychain service `dev.macey.Macey` keep the old name on purpose: changing the last two orphans users' data. `AppSupport` migrates files and settings from Macey builds.
 
 ## Commands
 
@@ -12,10 +14,10 @@ swift test                                                     # all tests (Swif
 swift test --filter MaceyCoreTests                             # one target
 swift test --filter MaceyKitTests.LauncherModelTests/escapeOrder   # one test
 
-# The app itself: Macey.xcodeproj is gitignored and generated from project.yml
+# The app itself: CutAndRun.xcodeproj is gitignored and generated from project.yml
 xcodegen generate
-xcodebuild -project Macey.xcodeproj -scheme Macey -configuration Debug -derivedDataPath build build
-open build/Build/Products/Debug/Macey.app
+xcodebuild -project CutAndRun.xcodeproj -scheme CutAndRun -configuration Debug -derivedDataPath build build
+open "build/Build/Products/Debug/Cut and Run.app"
 ```
 
 Change app target settings and Info.plist keys in `project.yml`, never in the generated project. No linter or formatter is configured.
@@ -40,8 +42,8 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 
 ### System integration
 
-- Because the panel is non-activating, paste, snippet and layout actions target `FrontAppTracker.current`, the last active app other than Macey.
-- Macey must ignore its own side effects: pasteboard writes carry `SystemClipboard.ownWriteType` so clipboard history skips them, and posted key events carry `SystemPaster.syntheticEventTag` so `SnippetExpander` treats them as word boundaries. Any new pasteboard write or synthetic event needs the same marker.
+- Because the panel is non-activating, paste, snippet and layout actions target `FrontAppTracker.current`, the last active app other than Cut and Run.
+- Cut and Run must ignore its own side effects: pasteboard writes carry `SystemClipboard.ownWriteType` so clipboard history skips them, and posted key events carry `SystemPaster.syntheticEventTag` so `SnippetExpander` treats them as word boundaries. Any new pasteboard write or synthetic event needs the same marker.
 - Copies marked concealed, transient or auto-generated are never recorded.
 - Clipboard history, snippet expansion and layout hotkeys are all off by default. While clipboard history is off, pasteboard contents are not read.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.
@@ -54,7 +56,7 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 
 ### Persistence
 
-JSON files under `~/Library/Application Support/Macey/` (usage, clipboard history plus images, snippets); toggles, hotkeys and the chosen model in `UserDefaults`.
+JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus images, snippets); toggles, hotkeys and the chosen model in `UserDefaults`.
 
 ## Tests
 

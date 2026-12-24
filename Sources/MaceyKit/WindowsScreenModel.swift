@@ -99,10 +99,10 @@ public final class WindowsScreenModel: ScreenModel {
 
     public var notice: String? {
         if target == nil {
-            return "No window to arrange. Switch to an app, then open Macey."
+            return "No window to arrange. Switch to an app, then open Cut and Run."
         }
         if !permission.isGranted {
-            return "Window layouts need Accessibility. Allow Macey in System Settings > Privacy & Security."
+            return "Window layouts need Accessibility. Allow Cut and Run in System Settings > Privacy & Security."
         }
         return nil
     }

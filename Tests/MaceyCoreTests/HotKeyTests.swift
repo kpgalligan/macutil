@@ -116,7 +116,7 @@ struct HotKeyTests {
     @Test func aliasFindsSettings() throws {
         let first = try #require(sections("set").first?.results.first)
         #expect(first.id == "macey.settings")
-        #expect(first.title == "Macey Settings")
+        #expect(first.title == "Cut and Run Settings")
         #expect(first.actions.map(\.effect) == [.openSettings, .configureHotKey("macey.settings")])
     }
 

@@ -114,7 +114,7 @@ public enum CommandCatalog {
     /// Found by search, not listed when empty.
     public static let settings = CommandDescriptor(
         id: "macey.settings",
-        title: "Macey Settings",
+        title: "Cut and Run Settings",
         subtitle: "Hotkeys, features and Ask AI",
         alias: "set",
         symbol: "gearshape",

@@ -139,7 +139,7 @@ struct WindowsScreenTests {
         model.performPrimary()
         #expect(model.top === screen)
         #expect(permission.requests == 1)
-        #expect(screen.notice == "Window layouts need Accessibility. Allow Macey in System Settings > Privacy & Security.")
+        #expect(screen.notice == "Window layouts need Accessibility. Allow Cut and Run in System Settings > Privacy & Security.")
         #expect(access.setCalls.isEmpty)
         #expect(dismissals == 0)
     }
@@ -147,7 +147,7 @@ struct WindowsScreenTests {
     @Test func noTargetNotice() throws {
         frontApps.current = nil
         let screen = try open()
-        #expect(screen.notice == "No window to arrange. Switch to an app, then open Macey.")
+        #expect(screen.notice == "No window to arrange. Switch to an app, then open Cut and Run.")
         #expect(screen.selectedResult?.actions.first?.effect == .screenCommand(WindowCommand.apply))
         #expect(screen.displayLabel == "Unknown")
     }

@@ -121,7 +121,7 @@ public struct HotKeyAction: Hashable, Sendable, Identifiable, CaseIterable {
         self.target = target
     }
 
-    public static let launcher = HotKeyAction(id: "launcher", title: "Show Macey", target: nil)
+    public static let launcher = HotKeyAction(id: "launcher", title: "Show Cut and Run", target: nil)
     public static let clipboardHistory = command(CommandCatalog.clipboardHistory)
 
     public static func command(_ command: CommandDescriptor) -> HotKeyAction {

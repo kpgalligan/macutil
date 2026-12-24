@@ -131,7 +131,7 @@ public enum AnswerSegment: Hashable, Sendable {
 }
 
 public enum AskAI {
-    public static let systemPrompt = "You are the quick-answer assistant inside Macey, a macOS launcher. Answer directly and briefly, in a few short paragraphs at most. Put code, commands and regular expressions in fenced code blocks with a language tag. Do not use headings or tables."
+    public static let systemPrompt = "You are the quick-answer assistant inside Cut and Run, a macOS launcher. Answer directly and briefly, in a few short paragraphs at most. Put code, commands and regular expressions in fenced code blocks with a language tag. Do not use headings or tables."
 
     public static let maxTokens = 8192
 

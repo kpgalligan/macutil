@@ -7,9 +7,7 @@ import Observation
 @MainActor
 @Observable
 public final class SnippetStore {
-    public nonisolated static let defaultURL: URL = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Macey", isDirectory: true)
+    public nonisolated static let defaultURL: URL = AppSupport.directory
         .appendingPathComponent("Snippets", isDirectory: true)
         .appendingPathComponent("snippets.json")
 
@@ -49,7 +47,7 @@ public final class SnippetStore {
             let data = try JSONEncoder().encode(library)
             try data.write(to: fileURL, options: .atomic)
         } catch {
-            NSLog("Macey: could not save snippets: \(error)")
+            NSLog("Cut and Run: could not save snippets: \(error)")
         }
     }
 }
