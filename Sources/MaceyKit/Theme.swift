@@ -172,6 +172,7 @@ public enum Theme {
 
     // Settings
     public static let settingsWidth: CGFloat = 520
+    public static let settingsHeight: CGFloat = 560
 
     // Text and accent
     public static let primaryText = Color(hex: "#f2f2f3")

@@ -95,29 +95,68 @@ public struct HotKey: Hashable, Sendable {
     }
 }
 
-/// What a recordable hotkey does.
-public enum HotKeyAction: String, CaseIterable, Sendable {
-    case launcher
-    case clipboardHistory
+extension HotKey {
+    public static let commandSpace = HotKey(keyCode: 49, modifiers: [.command], keyLabel: "Space")
+}
 
-    public var title: String {
-        switch self {
-        case .launcher: return "Show Macey"
-        case .clipboardHistory: return "Clipboard History"
-        }
+/// What a recordable hotkey does: shows the launcher or runs a root command. Identity is the id alone.
+public struct HotKeyAction: Hashable, Sendable, Identifiable, CaseIterable {
+    /// "launcher", or the command's id.
+    public let id: String
+    public let title: String
+    /// nil for the launcher.
+    public let target: CommandTarget?
+
+    private init(id: String, title: String, target: CommandTarget?) {
+        self.id = id
+        self.title = title
+        self.target = target
     }
 
-    public var defaultHotKey: HotKey {
+    public static let launcher = HotKeyAction(id: "launcher", title: "Show Macey", target: nil)
+    public static let clipboardHistory = command(CommandCatalog.clipboardHistory)
+
+    public static func command(_ command: CommandDescriptor) -> HotKeyAction {
+        HotKeyAction(id: command.id, title: command.title, target: command.target)
+    }
+
+    public static func layout(_ layout: WindowLayout) -> HotKeyAction {
+        HotKeyAction(id: layout.commandID, title: layout.title, target: .windowLayout(layout))
+    }
+
+    /// nil unless the id is in `allCases`.
+    public static func command(id: String) -> HotKeyAction? {
+        allCases.first { $0.id == id }
+    }
+
+    /// The launcher, then every command listed in the root, in catalog order.
+    public static let allCases: [HotKeyAction] = [launcher]
+        + CommandCatalog.all.filter(\.listedInRoot).map { command($0) }
+
+    public static func == (lhs: HotKeyAction, rhs: HotKeyAction) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+
+    public var layout: WindowLayout? {
+        if case .windowLayout(let layout) = target { return layout }
+        return nil
+    }
+
+    public var defaultHotKey: HotKey? {
+        if let layout { return layout.defaultHotKey }
         switch self {
         case .launcher: return HotKey(keyCode: 49, modifiers: [.option], keyLabel: "Space")
         case .clipboardHistory: return HotKey(keyCode: 9, modifiers: [.control, .option], keyLabel: "V")
+        default: return nil
         }
     }
 
     public var defaultsKey: String {
-        switch self {
-        case .launcher: return "hotkeys.launcher"
-        case .clipboardHistory: return "hotkeys.clipboard-history"
-        }
+        let prefix = "macey."
+        return "hotkeys." + (id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id)
     }
 }

@@ -1,7 +1,8 @@
 import AppKit
+import MaceyCore
 import SwiftUI
 
-/// Owns the Settings window, created on first `show()` and kept when closed.
+/// Owns the Settings window, created on first `show(configuring:)` and kept when closed.
 @MainActor
 public final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let model: SettingsModel
@@ -12,12 +13,16 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    public func show() {
+    /// Shows the window; with `action`, on that action's row, recording.
+    public func show(configuring action: HotKeyAction? = nil) {
         model.reload()
         let window = self.window ?? makeWindow()
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        if let action {
+            model.configure(action)
+        }
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {

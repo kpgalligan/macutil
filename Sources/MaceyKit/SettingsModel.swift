@@ -2,45 +2,77 @@ import Foundation
 import MaceyCore
 import Observation
 
-/// State behind the Settings window. Reads the Keychain and the Accessibility state only from
-/// `reload()` and user actions.
+public enum SettingsTab: Hashable, Sendable {
+    case general
+    case shortcuts
+}
+
+/// Who has Cmd Space.
+public enum CommandSpaceStatus: Equatable, Sendable {
+    /// Macey opens with it.
+    case active
+    /// A macOS shortcut uses it.
+    case heldBySystem
+    case available
+}
+
+/// `hotKey` was recorded for `action` while `holder` has it.
+public struct HotKeyConflict: Equatable, Sendable {
+    public let action: HotKeyAction
+    public let hotKey: HotKey
+    public let holder: HotKeyAction
+}
+
+/// State behind the Settings window. Reads the Keychain, the Accessibility state and macOS's shortcuts
+/// only from `reload()` and user actions.
 @MainActor
 @Observable
 public final class SettingsModel {
     static let unavailableNotice = "Not available. Another app may be using it."
+    public static let keyboardSettingsURL = URL(
+        string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+    )!
 
     public let hotKeys: HotKeySettings
     @ObservationIgnored private let clipboardStore: ClipboardStore
     @ObservationIgnored private let expander: SnippetExpander
-    @ObservationIgnored private let windowHotKeys: WindowHotKeys
     @ObservationIgnored private let permission: any AccessibilityPermission
     @ObservationIgnored private let keys: any APIKeyStoring
+    @ObservationIgnored private let systemShortcuts: any SystemShortcutReading
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let openKeyboardSettingsPane: @MainActor () -> Void
 
+    public var tab: SettingsTab = .general
     /// The action whose recorder is capturing; every hotkey is suspended meanwhile.
     public private(set) var recording: HotKeyAction?
+    /// A replaceable conflict waiting for an answer.
+    public private(set) var conflict: HotKeyConflict?
     public private(set) var accessibilityGranted = false
     public private(set) var hasAPIKey = false
     public private(set) var keyNotice: String?
     private var notices: [HotKeyAction: String] = [:]
+    /// macOS's enabled shortcuts at the last `reload()`.
+    private var systemBindings: Set<WindowHotKeyBinding> = []
     private var storedModelID: String
 
     public init(
         hotKeys: HotKeySettings,
         clipboardStore: ClipboardStore,
         expander: SnippetExpander,
-        windowHotKeys: WindowHotKeys,
         permission: any AccessibilityPermission,
         keys: any APIKeyStoring,
-        defaults: UserDefaults = .standard
+        systemShortcuts: any SystemShortcutReading,
+        defaults: UserDefaults = .standard,
+        openKeyboardSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.hotKeys = hotKeys
         self.clipboardStore = clipboardStore
         self.expander = expander
-        self.windowHotKeys = windowHotKeys
         self.permission = permission
         self.keys = keys
+        self.systemShortcuts = systemShortcuts
         self.defaults = defaults
+        self.openKeyboardSettingsPane = openKeyboardSettings
         self.storedModelID = Self.modelID(in: defaults)
     }
 
@@ -48,8 +80,15 @@ public final class SettingsModel {
 
     public func beginRecording(_ action: HotKeyAction) {
         notices[action] = nil
+        conflict = nil
         recording = action
         hotKeys.isSuspended = true
+    }
+
+    /// Shows `action` in the Shortcuts tab, recording.
+    public func configure(_ action: HotKeyAction) {
+        tab = .shortcuts
+        beginRecording(action)
     }
 
     public func finishRecording(_ hotKey: HotKey) {
@@ -71,12 +110,50 @@ public final class SettingsModel {
 
     public func restoreDefault(_ action: HotKeyAction) {
         endRecording()
-        assign(action.defaultHotKey, to: action)
+        assign(hotKeys.defaultHotKey(for: action), to: action)
+    }
+
+    /// Takes the hotkey of `conflict` from its holder.
+    public func replaceConflict() {
+        guard let conflict else { return }
+        endRecording()
+        assign(conflict.hotKey, to: conflict.action, replacing: true)
     }
 
     public func hotKeyNotice(for action: HotKeyAction) -> String? {
+        if let conflict, conflict.action == action {
+            return Self.usedNotice(conflict.hotKey, by: conflict.holder)
+        }
         if let notice = notices[action] { return notice }
-        return hotKeys.unavailable.contains(action) ? Self.unavailableNotice : nil
+        if hotKeys.unavailable.contains(action) { return Self.unavailableNotice }
+        if let hotKey = hotKeys.hotKey(for: action) {
+            guard systemBindings.contains(WindowHotKeyBinding(hotKey)) else { return nil }
+            return "macOS is using \(hotKey.label). Turn that shortcut off in "
+                + "System Settings > Keyboard > Keyboard Shortcuts."
+        }
+        if hotKeys.isDefault(action), let hotKey = hotKeys.defaultHotKey(for: action),
+           let holder = hotKeys.action(holding: hotKey) {
+            return Self.usedNotice(hotKey, by: holder)
+        }
+        return nil
+    }
+
+    // MARK: Cmd Space
+
+    public var commandSpaceStatus: CommandSpaceStatus {
+        if systemBindings.contains(WindowHotKeyBinding(.commandSpace)) { return .heldBySystem }
+        return hotKeys.hotKey(for: .launcher) == .commandSpace ? .active : .available
+    }
+
+    /// Opens Macey with Cmd Space. Does nothing while macOS holds it.
+    public func useCommandSpace() {
+        guard commandSpaceStatus != .heldBySystem else { return }
+        endRecording()
+        assign(.commandSpace, to: .launcher)
+    }
+
+    public func openKeyboardSettings() {
+        openKeyboardSettingsPane()
     }
 
     // MARK: Features
@@ -95,9 +172,9 @@ public final class SettingsModel {
     }
 
     public var windowHotKeysEnabled: Bool {
-        get { windowHotKeys.isEnabled }
+        get { hotKeys.layoutDefaultsEnabled }
         set {
-            windowHotKeys.isEnabled = newValue
+            hotKeys.layoutDefaultsEnabled = newValue
             if newValue { requestAccessibilityIfNeeded() }
         }
     }
@@ -140,10 +217,11 @@ public final class SettingsModel {
         hasAPIKey = false
     }
 
-    /// Rereads what can change outside the window: the key, the permission and the model.
+    /// Rereads what can change outside the window: the key, the permission, macOS's shortcuts and the model.
     public func reload() {
         hasAPIKey = keys.load() != nil
         accessibilityGranted = permission.isGranted
+        systemBindings = systemShortcuts.enabledShortcuts()
         storedModelID = Self.modelID(in: defaults)
         keyNotice = nil
     }
@@ -156,17 +234,24 @@ public final class SettingsModel {
         hotKeys.isSuspended = false
     }
 
-    private func assign(_ hotKey: HotKey?, to action: HotKeyAction) {
-        switch hotKeys.assign(hotKey, to: action) {
+    private func assign(_ hotKey: HotKey?, to action: HotKeyAction, replacing: Bool = false) {
+        conflict = nil
+        switch hotKeys.assign(hotKey, to: action, replacing: replacing) {
         case .assigned:
-            notices[action] = nil
-        case .conflict(let other):
-            notices[action] = "Already used by \(other.title)."
-        case .layoutConflict(let layout):
-            notices[action] = "Used by the \(layout.title) layout hotkey."
+            notices = [:]
+        case .conflict(.launcher):
+            notices[action] = "Already used by \(HotKeyAction.launcher.title)."
+        case .conflict(let holder):
+            if let hotKey {
+                conflict = HotKeyConflict(action: action, hotKey: hotKey, holder: holder)
+            }
         case .refused:
             notices[action] = Self.unavailableNotice
         }
+    }
+
+    private static func usedNotice(_ hotKey: HotKey, by holder: HotKeyAction) -> String {
+        "\(hotKey.label) is used by \(holder.title)."
     }
 
     private func requestAccessibilityIfNeeded() {

@@ -2,10 +2,24 @@ import Foundation
 import MaceyCore
 import Observation
 
+/// A Carbon key code and modifier mask.
+public struct WindowHotKeyBinding: Hashable, Sendable {
+    public let keyCode: UInt32
+    public let modifiers: UInt32
+
+    public init(keyCode: UInt32, modifiers: UInt32) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+    }
+
+    public init(_ hotKey: HotKey) {
+        self.init(keyCode: hotKey.keyCode, modifiers: hotKey.modifiers.rawValue)
+    }
+}
+
 public enum HotKeyAssignment: Equatable, Sendable {
     case assigned
     case conflict(HotKeyAction)
-    case layoutConflict(WindowLayout)
     /// The system did not accept the registration.
     case refused
 }
@@ -15,14 +29,30 @@ public enum HotKeyAssignment: Equatable, Sendable {
 @MainActor
 @Observable
 public final class HotKeySettings {
+    public static let layoutDefaultsKey = "windows.hotkeysEnabled"
+
+    /// What the defaults hold for an action; nothing, or something malformed, has no entry.
+    private enum Stored {
+        case removed
+        case custom(HotKey)
+    }
+
+    private struct Registration {
+        let hotKey: HotKey
+        let token: AnyObject
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let register: @MainActor (WindowHotKeyBinding, @escaping @MainActor () -> Void) -> AnyObject?
-    @ObservationIgnored private var registrations: [HotKeyAction: AnyObject] = [:]
+    @ObservationIgnored private var registrations: [HotKeyAction: Registration] = [:]
     @ObservationIgnored public var onFire: (@MainActor (HotKeyAction) -> Void)?
 
+    private var stored: [HotKeyAction: Stored] = [:]
+    /// The keys in effect.
     private var hotKeys: [HotKeyAction: HotKey] = [:]
+    private var storedLayoutDefaults: Bool
     private var storedSuspended = false
-    /// Actions whose registration was refused.
+    /// Actions whose registration was refused. Each has a key in effect.
     public private(set) var unavailable: Set<HotKeyAction> = []
 
     public init(
@@ -33,18 +63,43 @@ public final class HotKeySettings {
     ) {
         self.defaults = defaults
         self.register = register
+        self.storedLayoutDefaults = defaults.bool(forKey: Self.layoutDefaultsKey)
         for action in HotKeyAction.allCases {
-            hotKeys[action] = Self.storedHotKey(for: action, in: defaults)
+            stored[action] = Self.storedValue(for: action, in: defaults)
         }
+        resolve()
     }
 
-    /// nil when the hotkey was removed.
+    /// The key in effect; nil when there is none, it was removed, or another action holds it.
     public func hotKey(for action: HotKeyAction) -> HotKey? {
         hotKeys[action]
     }
 
+    /// nil for a layout while `layoutDefaultsEnabled` is false.
+    public func defaultHotKey(for action: HotKeyAction) -> HotKey? {
+        if action.layout != nil, !storedLayoutDefaults { return nil }
+        return action.defaultHotKey
+    }
+
+    /// Whether nothing is stored for `action`.
     public func isDefault(_ action: HotKeyAction) -> Bool {
-        hotKeys[action] == action.defaultHotKey
+        stored[action] == nil
+    }
+
+    /// The action `hotKey` is in effect for.
+    public func action(holding hotKey: HotKey) -> HotKeyAction? {
+        HotKeyAction.allCases.first { hotKeys[$0] == hotKey }
+    }
+
+    /// Whether layouts with nothing stored use their default hotkey. Off by default.
+    public var layoutDefaultsEnabled: Bool {
+        get { storedLayoutDefaults }
+        set {
+            storedLayoutDefaults = newValue
+            defaults.set(newValue, forKey: Self.layoutDefaultsKey)
+            resolve()
+            refresh()
+        }
     }
 
     /// True releases every registration; false registers them again.
@@ -60,9 +115,11 @@ public final class HotKeySettings {
         }
     }
 
-    /// Registers each action that has a hotkey and no live registration, unless suspended.
+    /// Releases registrations whose key is no longer in effect, then registers each action that has a
+    /// key and no live registration, unless suspended.
     public func refresh() {
         guard !storedSuspended else { return }
+        registrations = registrations.filter { hotKeys[$0.key] == $0.value.hotKey }
         for action in HotKeyAction.allCases where registrations[action] == nil {
             if let hotKey = hotKeys[action] {
                 activate(hotKey, for: action)
@@ -70,35 +127,44 @@ public final class HotKeySettings {
         }
     }
 
-    /// Gives `action` a new hotkey, or removes it with nil. Only `.assigned` changes what is stored.
+    /// Gives `action` a new hotkey, or removes it with nil. `replacing` takes the key from the command
+    /// that holds it, never from the launcher. Only `.assigned` changes what is stored.
     @discardableResult
-    public func assign(_ hotKey: HotKey?, to action: HotKeyAction) -> HotKeyAssignment {
+    public func assign(_ hotKey: HotKey?, to action: HotKeyAction, replacing: Bool = false) -> HotKeyAssignment {
         guard let hotKey else {
             registrations[action] = nil
-            hotKeys[action] = nil
-            defaults.set([String: Any](), forKey: action.defaultsKey)
-            unavailable.remove(action)
+            store(nil, for: action)
+            resolve()
+            refresh()
             return .assigned
         }
-        if let other = HotKeyAction.allCases.first(where: { $0 != action && hotKeys[$0] == hotKey }) {
-            return .conflict(other)
-        }
-        let binding = Self.binding(for: hotKey)
-        if let layout = WindowLayout.allCases.first(where: { WindowHotKeys.binding(for: $0) == binding }) {
-            return .layoutConflict(layout)
+        let holder = self.action(holding: hotKey).flatMap { $0 == action ? nil : $0 }
+        if let holder, holder == .launcher || !replacing {
+            return .conflict(holder)
         }
         if !storedSuspended {
             registrations[action] = nil
+            if let holder {
+                registrations[holder] = nil
+            }
             guard activate(hotKey, for: action) else {
                 if let previous = hotKeys[action] {
                     activate(previous, for: action)
                 } else {
                     unavailable.remove(action)
                 }
+                if let holder {
+                    activate(hotKey, for: holder)
+                }
                 return .refused
             }
         }
         store(hotKey, for: action)
+        if let holder {
+            store(nil, for: holder)
+        }
+        resolve()
+        refresh()
         return .assigned
     }
 
@@ -106,36 +172,64 @@ public final class HotKeySettings {
 
     @discardableResult
     private func activate(_ hotKey: HotKey, for action: HotKeyAction) -> Bool {
-        let registration = register(Self.binding(for: hotKey)) { [weak self] in
+        let token = register(WindowHotKeyBinding(hotKey)) { [weak self] in
             self?.onFire?(action)
         }
-        registrations[action] = registration
-        if registration == nil {
+        guard let token else {
+            registrations[action] = nil
             unavailable.insert(action)
-        } else {
-            unavailable.remove(action)
+            return false
         }
-        return registration != nil
+        registrations[action] = Registration(hotKey: hotKey, token: token)
+        unavailable.remove(action)
+        return true
     }
 
-    private func store(_ hotKey: HotKey, for action: HotKeyAction) {
-        if hotKey == action.defaultHotKey {
-            hotKeys[action] = action.defaultHotKey
+    /// Stores only a difference from the default.
+    private func store(_ hotKey: HotKey?, for action: HotKeyAction) {
+        let defaultHotKey = defaultHotKey(for: action)
+        if hotKey == defaultHotKey {
+            stored[action] = nil
             defaults.removeObject(forKey: action.defaultsKey)
-        } else {
-            hotKeys[action] = hotKey
+        } else if let hotKey {
+            stored[action] = .custom(hotKey)
             defaults.set(hotKey.defaultsValue, forKey: action.defaultsKey)
+        } else {
+            stored[action] = .removed
+            defaults.set([String: Any](), forKey: action.defaultsKey)
         }
     }
 
-    /// An absent or malformed value is the default hotkey; an empty dictionary means it was removed.
-    private static func storedHotKey(for action: HotKeyAction, in defaults: UserDefaults) -> HotKey? {
-        guard let value = defaults.dictionary(forKey: action.defaultsKey) else { return action.defaultHotKey }
-        if value.isEmpty { return nil }
-        return HotKey(defaultsValue: value) ?? action.defaultHotKey
+    /// Works out the keys in effect: the launcher's, then recorded keys, then defaults. An action whose
+    /// key is already taken gets none.
+    private func resolve() {
+        var resolved: [HotKeyAction: HotKey] = [:]
+        var taken: Set<HotKey> = []
+        func give(_ hotKey: HotKey?, to action: HotKeyAction) {
+            guard let hotKey, taken.insert(hotKey).inserted else { return }
+            resolved[action] = hotKey
+        }
+
+        let commands = HotKeyAction.allCases.filter { $0 != .launcher }
+        for action in [.launcher] + commands {
+            if case .custom(let hotKey) = stored[action] {
+                give(hotKey, to: action)
+            } else if action == .launcher, stored[action] == nil {
+                give(defaultHotKey(for: action), to: action)
+            }
+        }
+        for action in commands where stored[action] == nil {
+            give(defaultHotKey(for: action), to: action)
+        }
+
+        unavailable = unavailable.filter { resolved[$0] != nil && resolved[$0] == hotKeys[$0] }
+        hotKeys = resolved
     }
 
-    private static func binding(for hotKey: HotKey) -> WindowHotKeyBinding {
-        WindowHotKeyBinding(keyCode: hotKey.keyCode, modifiers: hotKey.modifiers.rawValue)
+    /// nil when the value is absent or malformed; an empty dictionary means the hotkey was removed.
+    private static func storedValue(for action: HotKeyAction, in defaults: UserDefaults) -> Stored? {
+        guard let value = defaults.dictionary(forKey: action.defaultsKey) else { return nil }
+        if value.isEmpty { return .removed }
+        return HotKey(defaultsValue: value).map(Stored.custom)
     }
 }

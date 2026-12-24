@@ -138,6 +138,9 @@ public final class LauncherModel {
         case .dismissingCommand(let id):
             top.perform(command: id)
             onDismiss?()
+        case .configureHotKey:
+            performer.perform(action.effect)
+            onDismiss?()
         default:
             performer.perform(action.effect)
             if result.id != SearchResult.calculatorID {

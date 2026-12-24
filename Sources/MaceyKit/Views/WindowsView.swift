@@ -63,7 +63,11 @@ struct WindowsView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         SectionHeader(title: "Layouts")
                         ForEach(layouts, id: \.self) { layout in
-                            LayoutRow(layout: layout, selected: layout == selected)
+                            LayoutRow(
+                                layout: layout,
+                                hotkeyLabel: screen.hotkeyLabel(for: layout),
+                                selected: layout == selected
+                            )
                                 .id(layout)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -135,7 +139,9 @@ struct WindowsView: View {
                             Text(screen.hotkeyStatus)
                                 .foregroundStyle(Theme.primaryText)
                                 .lineLimit(1)
-                            HotkeyChip(label: layout.hotkeyLabel, selected: false)
+                            if let label = screen.hotkeyLabel(for: layout) {
+                                HotkeyChip(label: label, selected: false)
+                            }
                         }
                     }
                 }
@@ -307,9 +313,10 @@ struct WindowsView: View {
     }
 }
 
-/// One 40pt layout row: glyph, title and hotkey chip.
+/// One 40pt layout row: glyph, title and, when it has a hotkey, its chip.
 private struct LayoutRow: View {
     let layout: WindowLayout
+    let hotkeyLabel: String?
     let selected: Bool
 
     var body: some View {
@@ -321,7 +328,9 @@ private struct LayoutRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HotkeyChip(label: layout.hotkeyLabel, selected: selected)
+            if let hotkeyLabel {
+                HotkeyChip(label: hotkeyLabel, selected: selected)
+            }
         }
         .padding(.horizontal, Theme.rowPadding)
         .frame(height: Theme.rowHeight)

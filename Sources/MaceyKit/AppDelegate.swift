@@ -12,7 +12,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var pasteboardWatcher: PasteboardWatcher?
     private var snippetExpander: SnippetExpander?
-    private var windowHotKeys: WindowHotKeys?
 
     public override init() {
         super.init()
@@ -28,15 +27,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let frontApps = FrontAppTracker()
         let permission = SystemAccessibilityPermission()
         let windowManager = WindowManager(access: SystemWindowAccess(), permission: permission)
-        let hotKeys = WindowHotKeys(manager: windowManager, frontApps: frontApps)
-        hotKeys.refresh()
-        windowHotKeys = hotKeys
+        let hotKeys = HotKeySettings()
+        hotKeySettings = hotKeys
         let performer = SystemActionPerformer(
             applyLayout: { layout in
                 windowManager.perform(layout, on: frontApps.current)
             },
             openSettings: { [weak self] in
                 self?.settingsWindow?.show()
+            },
+            configureHotKey: { [weak self] id in
+                guard let action = HotKeyAction.command(id: id) else { return }
+                self?.settingsWindow?.show(configuring: action)
             }
         )
         let paster = SystemPaster()
@@ -53,15 +55,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         expander.refresh()
         snippetExpander = expander
-        let actionHotKeys = HotKeySettings()
-        hotKeySettings = actionHotKeys
         let settingsModel = SettingsModel(
-            hotKeys: actionHotKeys,
+            hotKeys: hotKeys,
             clipboardStore: clipboardStore,
             expander: expander,
-            windowHotKeys: hotKeys,
             permission: permission,
-            keys: keys
+            keys: keys,
+            systemShortcuts: SystemShortcutReader(),
+            openKeyboardSettings: {
+                NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
+            }
         )
         self.settingsModel = settingsModel
         settingsWindow = SettingsWindowController(model: settingsModel)
@@ -131,16 +134,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         installStatusItem()
 
-        actionHotKeys.onFire = { [weak panelController] action in
-            switch action {
-            case .launcher:
+        hotKeys.onFire = { [weak self, weak panelController] action in
+            switch action.target {
+            case nil:
                 panelController?.toggle()
-            case .clipboardHistory:
-                panelController?.toggle(screen: .clipboardHistory)
+            case .screen(let screen):
+                panelController?.toggle(screen: screen)
+            case .windowLayout(let layout):
+                windowManager.perform(layout, on: frontApps.current)
+            case .settings:
+                self?.settingsWindow?.show()
+            case .webSearch:
+                break
             }
         }
-        actionHotKeys.refresh()
-        for action in HotKeyAction.allCases where actionHotKeys.unavailable.contains(action) {
+        hotKeys.refresh()
+        for action in HotKeyAction.allCases where hotKeys.unavailable.contains(action) {
             NSLog("Macey: could not register the \(action.title) hotkey")
         }
 

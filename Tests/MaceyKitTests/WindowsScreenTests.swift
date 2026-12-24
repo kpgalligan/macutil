@@ -15,7 +15,7 @@ struct WindowsScreenTests {
     let frontApps: FakeFrontApps
     let registrar = FakeRegistrar()
     let manager: WindowManager
-    let hotKeys: WindowHotKeys
+    let hotKeys: HotKeySettings
     let performer = StubPerformer()
     let usage: UsageStore
     let root: RootScreenModel
@@ -29,9 +29,7 @@ struct WindowsScreenTests {
         window = access.addWindow(pid: 42, id: "safari-1", frame: original)
         manager = WindowManager(access: access, permission: permission, alert: {})
         let registrar = self.registrar
-        hotKeys = WindowHotKeys(
-            manager: manager,
-            frontApps: frontApps,
+        hotKeys = HotKeySettings(
             defaults: UserDefaults(suiteName: "MaceyWindowsScreenTests-\(UUID().uuidString)")!
         ) { binding, handler in
             registrar.register(binding, handler)
@@ -156,14 +154,14 @@ struct WindowsScreenTests {
 
     @Test func actionsFollowPermission() throws {
         let granted = try open()
-        #expect(actionIDs(granted) == ["apply", "hotkeys-on"])
+        #expect(actionIDs(granted) == ["apply", "set-hotkey", "hotkeys-on"])
         #expect(granted.selectedResult?.actions.first?.effect == .dismissingCommand(WindowCommand.apply))
         #expect(granted.notice == nil)
         model.pop()
 
         permission.isGranted = false
         let untrusted = try open()
-        #expect(actionIDs(untrusted) == ["apply", "hotkeys-on", "allow-access"])
+        #expect(actionIDs(untrusted) == ["apply", "set-hotkey", "hotkeys-on", "allow-access"])
         #expect(untrusted.selectedResult?.actions.first?.effect == .screenCommand(WindowCommand.apply))
         #expect(untrusted.selectedResult?.actions.last?.title == "Allow Window Control")
         untrusted.perform(command: WindowCommand.allowAccess)
@@ -176,19 +174,32 @@ struct WindowsScreenTests {
         permission.isGranted = false
         let screen = try open()
         screen.perform(command: WindowCommand.hotkeysOn)
-        #expect(hotKeys.isEnabled)
-        #expect(hotKeys.isRegistered)
+        #expect(hotKeys.layoutDefaultsEnabled)
+        #expect(registrar.liveCount == 19)
         #expect(permission.requests == 1)
-        #expect(actionIDs(screen) == ["apply", "hotkeys-off", "allow-access"])
-        #expect(screen.selectedResult?.actions[1].title == "Turn Off Layout Hotkeys")
+        #expect(actionIDs(screen) == ["apply", "set-hotkey", "hotkeys-off", "allow-access"])
+        #expect(screen.selectedResult?.actions[2].title == "Turn Off Default Layout Hotkeys")
 
         screen.perform(command: WindowCommand.hotkeysOff)
-        #expect(!hotKeys.isEnabled)
-        #expect(!hotKeys.isRegistered)
+        #expect(!hotKeys.layoutDefaultsEnabled)
+        #expect(registrar.liveCount == 2)
+        #expect(screen.selectedResult?.actions[2].title == "Turn On Default Layout Hotkeys")
+    }
+
+    @Test func setHotkeyConfiguresTheLayout() throws {
+        let screen = try open()
+        let action = try #require(screen.selectedResult?.actions[1])
+        #expect(action.title == "Set Hotkey\u{2026}")
+        model.actionsVisible = true
+        model.moveSelection(by: 1)
+        model.performPrimary()
+        #expect(performer.effects == [.configureHotKey("macey.window.left-half")])
+        #expect(dismissals == 1)
+        #expect(usage.history.records.isEmpty)
     }
 
     @Test func hotkeyStatusStates() throws {
-        registrar.refused = [WindowHotKeys.binding(for: .center)]
+        registrar.refused = [WindowHotKeyBinding(WindowLayout.center.defaultHotKey)]
         let screen = try open()
         #expect(screen.hotkeyStatus == "Off")
         screen.perform(command: WindowCommand.hotkeysOn)
@@ -196,6 +207,20 @@ struct WindowsScreenTests {
         #expect(permission.requests == 0)
         screen.select(.center)
         #expect(screen.hotkeyStatus == "Unavailable")
+        screen.perform(command: WindowCommand.hotkeysOff)
+        #expect(screen.hotkeyStatus == "Off")
+    }
+
+    @Test func hotkeyLabelsFollowTheSettings() throws {
+        let screen = try open()
+        #expect(screen.hotkeyLabel(for: .leftHalf) == nil)
+        screen.perform(command: WindowCommand.hotkeysOn)
+        #expect(screen.hotkeyLabel(for: .leftHalf) == "Ctrl Opt Left")
+        hotKeys.assign(HotKey(keyCode: 37, modifiers: [.command, .shift], keyLabel: "L"), to: .layout(.leftHalf))
+        #expect(screen.hotkeyLabel(for: .leftHalf) == "Shift Cmd L")
+        screen.perform(command: WindowCommand.hotkeysOff)
+        #expect(screen.hotkeyLabel(for: .leftHalf) == "Shift Cmd L")
+        #expect(screen.hotkeyStatus == "On")
     }
 
     // MARK: Root

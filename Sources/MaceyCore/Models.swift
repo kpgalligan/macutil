@@ -39,6 +39,8 @@ public enum ActionEffect: Hashable, Sendable {
     case windowLayout(WindowLayout)
     /// Performed by `ActionPerforming`; records usage and dismisses.
     case openSettings
+    /// A command id. Performed by `ActionPerforming`; dismisses and records no usage.
+    case configureHotKey(String)
 }
 
 public struct ResultAction: Hashable, Sendable, Identifiable {

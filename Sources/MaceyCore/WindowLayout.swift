@@ -65,25 +65,26 @@ public enum WindowLayout: String, CaseIterable, Hashable, Codable, Sendable {
         }
     }
 
-    public var hotkeyLabel: String {
+    public var defaultHotKey: HotKey {
+        let controlOption: HotKey.Modifiers = [.control, .option]
         switch self {
-        case .leftHalf: return "Ctrl Opt Left"
-        case .rightHalf: return "Ctrl Opt Right"
-        case .topHalf: return "Ctrl Opt Up"
-        case .bottomHalf: return "Ctrl Opt Down"
-        case .maximize: return "Ctrl Opt Return"
-        case .center: return "Ctrl Opt C"
-        case .topLeft: return "Ctrl Opt U"
-        case .topRight: return "Ctrl Opt I"
-        case .bottomLeft: return "Ctrl Opt J"
-        case .bottomRight: return "Ctrl Opt K"
-        case .firstThird: return "Ctrl Opt D"
-        case .centerThird: return "Ctrl Opt F"
-        case .lastThird: return "Ctrl Opt G"
-        case .firstTwoThirds: return "Ctrl Opt E"
-        case .lastTwoThirds: return "Ctrl Opt T"
-        case .nextDisplay: return "Ctrl Opt Cmd Right"
-        case .restore: return "Ctrl Opt Delete"
+        case .leftHalf: return HotKey(keyCode: 123, modifiers: controlOption, keyLabel: "Left")
+        case .rightHalf: return HotKey(keyCode: 124, modifiers: controlOption, keyLabel: "Right")
+        case .topHalf: return HotKey(keyCode: 126, modifiers: controlOption, keyLabel: "Up")
+        case .bottomHalf: return HotKey(keyCode: 125, modifiers: controlOption, keyLabel: "Down")
+        case .maximize: return HotKey(keyCode: 36, modifiers: controlOption, keyLabel: "Return")
+        case .center: return HotKey(keyCode: 8, modifiers: controlOption, keyLabel: "C")
+        case .topLeft: return HotKey(keyCode: 32, modifiers: controlOption, keyLabel: "U")
+        case .topRight: return HotKey(keyCode: 34, modifiers: controlOption, keyLabel: "I")
+        case .bottomLeft: return HotKey(keyCode: 38, modifiers: controlOption, keyLabel: "J")
+        case .bottomRight: return HotKey(keyCode: 40, modifiers: controlOption, keyLabel: "K")
+        case .firstThird: return HotKey(keyCode: 2, modifiers: controlOption, keyLabel: "D")
+        case .centerThird: return HotKey(keyCode: 3, modifiers: controlOption, keyLabel: "F")
+        case .lastThird: return HotKey(keyCode: 5, modifiers: controlOption, keyLabel: "G")
+        case .firstTwoThirds: return HotKey(keyCode: 14, modifiers: controlOption, keyLabel: "E")
+        case .lastTwoThirds: return HotKey(keyCode: 17, modifiers: controlOption, keyLabel: "T")
+        case .nextDisplay: return HotKey(keyCode: 124, modifiers: [.control, .option, .command], keyLabel: "Right")
+        case .restore: return HotKey(keyCode: 51, modifiers: controlOption, keyLabel: "Delete")
         }
     }
 

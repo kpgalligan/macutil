@@ -32,7 +32,7 @@ struct RootSearchTests {
         #expect(result[0].results.map(\.title) == ["Calendar", "Notes", "Safari", "Terminal"])
         #expect(result[1].results.map(\.id) == ["macey.file-search"])
         #expect(result[1].results[0].alias == "f")
-        #expect(result[1].results[0].actions.map(\.title) == ["Open Command"])
+        #expect(result[1].results[0].actions.map(\.title) == ["Open Command", "Set Hotkey\u{2026}"])
     }
 
     @Test func emptyQuerySuggestsRecentIndexedApps() {

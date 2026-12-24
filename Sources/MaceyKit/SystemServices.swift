@@ -8,15 +8,18 @@ public final class SystemActionPerformer: ActionPerforming {
     private let pasteboard: NSPasteboard
     private let applyLayout: (@MainActor (WindowLayout) -> Void)?
     private let openSettings: (@MainActor () -> Void)?
+    private let configureHotKey: (@MainActor (String) -> Void)?
 
     public init(
         pasteboard: NSPasteboard = .general,
         applyLayout: (@MainActor (WindowLayout) -> Void)? = nil,
-        openSettings: (@MainActor () -> Void)? = nil
+        openSettings: (@MainActor () -> Void)? = nil,
+        configureHotKey: (@MainActor (String) -> Void)? = nil
     ) {
         self.pasteboard = pasteboard
         self.applyLayout = applyLayout
         self.openSettings = openSettings
+        self.configureHotKey = configureHotKey
     }
 
     public func perform(_ effect: ActionEffect) {
@@ -33,6 +36,8 @@ public final class SystemActionPerformer: ActionPerforming {
             applyLayout?(layout)
         case .openSettings:
             openSettings?()
+        case .configureHotKey(let id):
+            configureHotKey?(id)
         case .pushScreen, .screenCommand, .dismissingCommand:
             break
         }

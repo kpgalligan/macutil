@@ -1,23 +1,33 @@
 import MaceyCore
 import SwiftUI
 
-/// The Settings window's form: hotkeys, features and Ask AI.
+/// The Settings window's tabs: features and Ask AI, then every hotkey.
 struct SettingsView: View {
     let model: SettingsModel
     @State private var newKey = ""
 
     var body: some View {
         @Bindable var model = model
-        Form {
-            Section("Hotkeys") {
-                ForEach(HotKeyAction.allCases, id: \.self) { action in
-                    hotKeyRow(action)
-                }
-                Toggle(isOn: $model.windowHotKeysEnabled) {
-                    Text("Window layout hotkeys")
-                    Text("Ctrl Opt with arrows and letters. The list is in Window Management.")
-                }
-            }
+        TabView(selection: $model.tab) {
+            general
+                .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
+                .tabItem { Text("General") }
+                .tag(SettingsTab.general)
+            shortcuts
+                .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
+                .tabItem { Text("Shortcuts") }
+                .tag(SettingsTab.shortcuts)
+        }
+        .tint(Theme.accent)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - General
+
+    private var general: some View {
+        @Bindable var model = model
+        return Form {
             Section("Features") {
                 Toggle("Clipboard History", isOn: $model.clipboardEnabled)
                 Toggle("Snippet keyword expansion", isOn: $model.snippetExpansionEnabled)
@@ -42,11 +52,41 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: Theme.settingsWidth)
-        .fixedSize(horizontal: false, vertical: true)
-        .tint(Theme.accent)
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Shortcuts
+
+    private var shortcuts: some View {
+        @Bindable var model = model
+        return ScrollViewReader { proxy in
+            List {
+                Section("Macey") {
+                    hotKeyRow(.launcher)
+                    commandSpaceRow
+                }
+                Section("Commands") {
+                    ForEach(HotKeyAction.allCases.filter { $0.target != nil && $0.layout == nil }) { action in
+                        hotKeyRow(action)
+                    }
+                }
+                Section("Window Layouts") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Default layout hotkeys", isOn: $model.windowHotKeysEnabled)
+                        caption("Ctrl Opt with arrows and letters, for layouts without a hotkey of their own.")
+                    }
+                    ForEach(HotKeyAction.allCases.filter { $0.layout != nil }) { action in
+                        hotKeyRow(action)
+                    }
+                }
+            }
+            .onChange(of: model.recording?.id, initial: true) { _, id in
+                guard let id else { return }
+                // The list builds only visible rows, and needs a turn to lay out before it can scroll.
+                Task { @MainActor in
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
+        }
     }
 
     private func hotKeyRow(_ action: HotKeyAction) -> some View {
@@ -54,7 +94,7 @@ struct SettingsView: View {
             HStack {
                 Text(action.title)
                 Spacer(minLength: 12)
-                if !model.hotKeys.isDefault(action) {
+                if model.hotKeys.defaultHotKey(for: action) != nil, !model.hotKeys.isDefault(action) {
                     Button("Restore Default") { model.restoreDefault(action) }
                 }
                 HotKeyRecorder(
@@ -69,10 +109,44 @@ struct SettingsView: View {
                 .accessibilityLabel("\(action.title) hotkey")
             }
             if let notice = model.hotKeyNotice(for: action) {
-                caption(notice)
+                HStack {
+                    caption(notice)
+                    if model.conflict?.action == action {
+                        Spacer(minLength: 12)
+                        Button("Replace") { model.replaceConflict() }
+                    }
+                }
+            }
+        }
+        .id(action.id)
+    }
+
+    private var commandSpaceRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Open Macey with Cmd Space")
+            switch model.commandSpaceStatus {
+            case .heldBySystem:
+                caption(
+                    "macOS is using Cmd Space, usually for Spotlight. In System Settings > Keyboard > "
+                        + "Keyboard Shortcuts, choose Spotlight and turn off the shortcut that uses Cmd Space. "
+                        + "Input Sources in the same list and Siri's keyboard shortcut can use it too. "
+                        + "Then come back and choose Use Cmd Space."
+                )
+                HStack {
+                    Button("Open Keyboard Settings") { model.openKeyboardSettings() }
+                    Button("Use Cmd Space") { model.useCommandSpace() }
+                        .disabled(true)
+                }
+            case .available:
+                caption("Cmd Space is free.")
+                Button("Use Cmd Space") { model.useCommandSpace() }
+            case .active:
+                caption("Macey opens with Cmd Space.")
             }
         }
     }
+
+    // MARK: - Ask AI
 
     @ViewBuilder
     private var apiKeyRow: some View {

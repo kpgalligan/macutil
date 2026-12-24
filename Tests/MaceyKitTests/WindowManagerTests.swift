@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 import Foundation
 import MaceyCore
 @testable import MaceyKit
@@ -223,91 +222,6 @@ struct WindowManagerTests {
         permission.isGranted = false
         #expect(manager.displayContext(for: safari) == nil)
         #expect(permission.requests == 0)
-    }
-
-    // MARK: Hotkeys
-
-    private func makeHotKeys(_ registrar: FakeRegistrar, frontApps: FakeFrontApps, defaults: UserDefaults) -> WindowHotKeys {
-        WindowHotKeys(manager: manager, frontApps: frontApps, defaults: defaults) { binding, handler in
-            registrar.register(binding, handler)
-        }
-    }
-
-    private func uniqueDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "MaceyWindowTests-\(UUID().uuidString)")!
-    }
-
-    @Test func hotkeysOffByDefault() {
-        let registrar = FakeRegistrar()
-        let hotKeys = makeHotKeys(registrar, frontApps: FakeFrontApps(safari), defaults: uniqueDefaults())
-        #expect(!hotKeys.isEnabled)
-        hotKeys.refresh()
-        #expect(registrar.bindings.isEmpty)
-        #expect(!hotKeys.isRegistered)
-    }
-
-    @Test func enablingRegistersEveryLayout() {
-        let registrar = FakeRegistrar()
-        let hotKeys = makeHotKeys(registrar, frontApps: FakeFrontApps(safari), defaults: uniqueDefaults())
-        hotKeys.isEnabled = true
-        #expect(registrar.bindings.count == 17)
-        #expect(Set(registrar.bindings).count == 17)
-        #expect(registrar.bindings.contains(WindowHotKeyBinding(keyCode: 123, modifiers: UInt32(controlKey | optionKey))))
-        #expect(WindowHotKeys.binding(for: .leftHalf) == WindowHotKeyBinding(keyCode: 123, modifiers: UInt32(controlKey | optionKey)))
-        #expect(WindowHotKeys.binding(for: .nextDisplay) == WindowHotKeyBinding(
-            keyCode: 124,
-            modifiers: UInt32(controlKey | optionKey | cmdKey)
-        ))
-        #expect(hotKeys.isRegistered)
-        #expect(hotKeys.unavailable.isEmpty)
-        #expect(permission.requests == 0)
-
-        hotKeys.refresh()
-        #expect(registrar.bindings.count == 17)
-    }
-
-    @Test func firedHotkeyMovesFrontWindow() throws {
-        let registrar = FakeRegistrar()
-        let hotKeys = makeHotKeys(registrar, frontApps: FakeFrontApps(safari), defaults: uniqueDefaults())
-        hotKeys.isEnabled = true
-        let handler = try #require(registrar.handlers[WindowHotKeys.binding(for: .leftHalf)])
-        handler()
-        #expect(access.frames[window] == leftHalf)
-    }
-
-    @Test func refusedBindingsAreUnavailable() {
-        let registrar = FakeRegistrar()
-        registrar.refused = [WindowHotKeys.binding(for: .center), WindowHotKeys.binding(for: .restore)]
-        let hotKeys = makeHotKeys(registrar, frontApps: FakeFrontApps(safari), defaults: uniqueDefaults())
-        hotKeys.isEnabled = true
-        #expect(hotKeys.unavailable == [.center, .restore])
-        #expect(registrar.liveCount == 15)
-    }
-
-    @Test func disablingReleases() {
-        let registrar = FakeRegistrar()
-        registrar.refused = [WindowHotKeys.binding(for: .center)]
-        let hotKeys = makeHotKeys(registrar, frontApps: FakeFrontApps(safari), defaults: uniqueDefaults())
-        hotKeys.isEnabled = true
-        #expect(registrar.liveCount == 16)
-        hotKeys.isEnabled = false
-        #expect(!hotKeys.isRegistered)
-        #expect(registrar.liveCount == 0)
-        #expect(hotKeys.unavailable.isEmpty)
-    }
-
-    @Test func enabledFlagReloads() {
-        let defaults = uniqueDefaults()
-        let first = makeHotKeys(FakeRegistrar(), frontApps: FakeFrontApps(safari), defaults: defaults)
-        first.isEnabled = true
-        #expect(defaults.bool(forKey: WindowHotKeys.enabledDefaultsKey))
-
-        let registrar = FakeRegistrar()
-        let second = makeHotKeys(registrar, frontApps: FakeFrontApps(safari), defaults: defaults)
-        #expect(second.isEnabled)
-        #expect(!second.isRegistered)
-        second.refresh()
-        #expect(registrar.bindings.count == 17)
     }
 
     // MARK: Performer and symbols

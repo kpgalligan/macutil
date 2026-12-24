@@ -23,6 +23,7 @@ struct HotKeyRecorder: NSViewRepresentable {
 
     func updateNSView(_ button: HotKeyRecorderButton, context: Context) {
         update(button)
+        button.focusIfRecording()
     }
 
     private func update(_ button: HotKeyRecorderButton) {
@@ -54,6 +55,17 @@ final class HotKeyRecorderButton: NSButton {
     @objc func begin(_ sender: Any?) {
         onBegin?()
         window?.makeFirstResponder(self)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusIfRecording()
+    }
+
+    /// Takes the keyboard when recording was started by the model rather than by a click.
+    func focusIfRecording() {
+        guard isRecording, let window, window.firstResponder !== self else { return }
+        window.makeFirstResponder(self)
     }
 
     override func keyDown(with event: NSEvent) {

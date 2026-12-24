@@ -150,7 +150,10 @@ extension SearchResult {
             kind: .command,
             alias: command.alias,
             icon: .symbol(name: command.symbol, tintHex: command.tintHex),
-            actions: [action]
+            actions: [
+                action,
+                ResultAction(id: "set-hotkey", title: "Set Hotkey\u{2026}", effect: .configureHotKey(command.id)),
+            ]
         )
     }
 

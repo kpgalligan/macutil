@@ -139,7 +139,7 @@ struct WindowLayoutTests {
         let first = try #require(sections("wl").first?.results.first)
         #expect(first.id == "macey.window.left-half")
         #expect(first.subtitle == "Window Management")
-        #expect(first.actions.map(\.id) == ["run-command"])
+        #expect(first.actions.map(\.id) == ["run-command", "set-hotkey"])
         #expect(first.actions.first?.title == "Run Command")
         #expect(first.actions.first?.effect == .windowLayout(.leftHalf))
     }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import MaceyCore
 @testable import MaceyKit
@@ -28,13 +29,28 @@ private final class CountingKeys: APIKeyStoring {
     }
 }
 
-private func binding(_ hotKey: HotKey) -> WindowHotKeyBinding {
-    WindowHotKeyBinding(keyCode: hotKey.keyCode, modifiers: hotKey.modifiers.rawValue)
+/// Holds what a test says macOS holds; counts reads.
+@MainActor
+private final class FakeSystemShortcuts: SystemShortcutReading {
+    var shortcuts: Set<WindowHotKeyBinding> = []
+    private(set) var reads = 0
+
+    func enabledShortcuts() -> Set<WindowHotKeyBinding> {
+        reads += 1
+        return shortcuts
+    }
 }
+
+private func binding(_ hotKey: HotKey) -> WindowHotKeyBinding {
+    WindowHotKeyBinding(hotKey)
+}
+
+private let askAI = HotKeyAction.command(CommandCatalog.askAI)
+private let snippetSearch = HotKeyAction.command(CommandCatalog.snippets)
+private let centerKey = WindowLayout.center.defaultHotKey
 
 private let commandShiftV = HotKey(keyCode: 9, modifiers: [.command, .shift], keyLabel: "V")
 private let maximizeKey = HotKey(keyCode: 36, modifiers: [.control, .option], keyLabel: "Return")
-private let nextDisplayKey = HotKey(keyCode: 124, modifiers: [.control, .option, .command], keyLabel: "Right")
 
 @MainActor
 struct HotKeySettingsTests {
@@ -42,8 +58,8 @@ struct HotKeySettingsTests {
     let registrar = FakeRegistrar()
     let settings: HotKeySettings
 
-    let launcherDefault = HotKeyAction.launcher.defaultHotKey
-    let clipboardDefault = HotKeyAction.clipboardHistory.defaultHotKey
+    let launcherDefault = HotKeyAction.launcher.defaultHotKey!
+    let clipboardDefault = HotKeyAction.clipboardHistory.defaultHotKey!
 
     init() {
         settings = Self.make(registrar, defaults)
@@ -61,16 +77,78 @@ struct HotKeySettingsTests {
         #expect(settings.isDefault(.launcher))
         #expect(settings.isDefault(.clipboardHistory))
         #expect(settings.unavailable.isEmpty)
+        #expect(!settings.layoutDefaultsEnabled)
+        #expect(settings.hotKey(for: .layout(.leftHalf)) == nil)
+        #expect(settings.defaultHotKey(for: .layout(.leftHalf)) == nil)
 
         settings.refresh()
         #expect(registrar.bindings.count == 2)
     }
 
     @Test func defaultsAvoidLayoutHotkeys() {
-        let layouts = Set(WindowLayout.allCases.map { WindowHotKeys.binding(for: $0) })
-        for action in HotKeyAction.allCases {
-            #expect(!layouts.contains(binding(action.defaultHotKey)))
-        }
+        let layouts = Set(WindowLayout.allCases.map { binding($0.defaultHotKey) })
+        #expect(layouts.count == 17)
+        #expect(!layouts.contains(binding(launcherDefault)))
+        #expect(!layouts.contains(binding(clipboardDefault)))
+    }
+
+    @Test func layoutDefaultsRegisterEveryLayout() {
+        settings.refresh()
+        settings.layoutDefaultsEnabled = true
+        #expect(registrar.bindings.count == 19)
+        #expect(Set(registrar.bindings).count == 19)
+        #expect(registrar.liveCount == 19)
+        #expect(settings.unavailable.isEmpty)
+        let left = WindowHotKeyBinding(WindowLayout.leftHalf.defaultHotKey)
+        #expect(left == WindowHotKeyBinding(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey)))
+        #expect(registrar.bindings.contains(left))
+        #expect(settings.defaultHotKey(for: .layout(.leftHalf)) == WindowLayout.leftHalf.defaultHotKey)
+        #expect(defaults.bool(forKey: "windows.hotkeysEnabled"))
+
+        let second = FakeRegistrar()
+        let reloaded = Self.make(second, defaults)
+        #expect(reloaded.layoutDefaultsEnabled)
+        #expect(second.bindings.isEmpty)
+        reloaded.refresh()
+        #expect(second.liveCount == 19)
+
+        settings.layoutDefaultsEnabled = false
+        #expect(registrar.liveCount == 2)
+        #expect(settings.hotKey(for: .layout(.leftHalf)) == nil)
+    }
+
+    @Test func layoutHandlerReportsTheLayout() throws {
+        var fired: [HotKeyAction] = []
+        settings.onFire = { fired.append($0) }
+        settings.layoutDefaultsEnabled = true
+        let handler = try #require(registrar.handlers[binding(WindowLayout.leftHalf.defaultHotKey)])
+        handler()
+        #expect(fired == [.layout(.leftHalf)])
+    }
+
+    @Test func refusedLayoutIsUnavailableUntilTheDefaultsGoOff() {
+        registrar.refused = [binding(centerKey)]
+        settings.refresh()
+        settings.layoutDefaultsEnabled = true
+        #expect(settings.unavailable == [.layout(.center)])
+        #expect(registrar.liveCount == 18)
+
+        settings.layoutDefaultsEnabled = false
+        #expect(settings.unavailable.isEmpty)
+        #expect(settings.hotKey(for: .layout(.center)) == nil)
+        #expect(registrar.liveCount == 2)
+    }
+
+    @Test func recordedLayoutKeyIgnoresTheToggle() {
+        settings.refresh()
+        #expect(settings.assign(commandShiftV, to: .layout(.leftHalf)) == .assigned)
+        #expect(registrar.liveCount == 3)
+        settings.layoutDefaultsEnabled = true
+        #expect(settings.hotKey(for: .layout(.leftHalf)) == commandShiftV)
+        #expect(registrar.liveCount == 19)
+        settings.layoutDefaultsEnabled = false
+        #expect(settings.hotKey(for: .layout(.leftHalf)) == commandShiftV)
+        #expect(registrar.liveCount == 3)
     }
 
     @Test func firingReportsTheAction() throws {
@@ -131,13 +209,142 @@ struct HotKeySettingsTests {
 
     @Test func layoutConflictChangesNothing() {
         settings.refresh()
-        #expect(settings.assign(maximizeKey, to: .clipboardHistory) == .layoutConflict(.maximize))
-        #expect(settings.assign(nextDisplayKey, to: .clipboardHistory) == .layoutConflict(.nextDisplay))
+        settings.layoutDefaultsEnabled = true
+        #expect(settings.assign(maximizeKey, to: askAI) == .conflict(.layout(.maximize)))
+        let nextDisplayKey = WindowLayout.nextDisplay.defaultHotKey
+        #expect(settings.assign(nextDisplayKey, to: .clipboardHistory) == .conflict(.layout(.nextDisplay)))
+        #expect(settings.hotKey(for: askAI) == nil)
         #expect(settings.hotKey(for: .clipboardHistory) == clipboardDefault)
         #expect(defaults.object(forKey: "hotkeys.clipboard-history") == nil)
-        #expect(registrar.bindings.count == 2)
-        #expect(registrar.liveCount == 2)
+        #expect(registrar.bindings.count == 19)
+        #expect(registrar.liveCount == 19)
     }
+
+    @Test func layoutDefaultsAreFreeWhileOff() {
+        settings.refresh()
+        #expect(settings.assign(maximizeKey, to: askAI) == .assigned)
+        #expect(settings.hotKey(for: askAI) == maximizeKey)
+    }
+
+    // MARK: Replace
+
+    @Test func replaceMovesTheKey() {
+        settings.refresh()
+        #expect(settings.assign(clipboardDefault, to: askAI) == .conflict(.clipboardHistory))
+        #expect(settings.assign(clipboardDefault, to: askAI, replacing: true) == .assigned)
+        #expect(settings.hotKey(for: askAI) == clipboardDefault)
+        #expect(settings.hotKey(for: .clipboardHistory) == nil)
+        #expect(settings.action(holding: clipboardDefault) == askAI)
+        #expect(defaults.dictionary(forKey: "hotkeys.clipboard-history")?.isEmpty == true)
+        #expect(registrar.liveCount == 2)
+
+        let reloaded = Self.make(FakeRegistrar(), defaults)
+        #expect(reloaded.hotKey(for: askAI) == clipboardDefault)
+        #expect(reloaded.hotKey(for: .clipboardHistory) == nil)
+    }
+
+    @Test func theLauncherIsNeverReplaced() {
+        settings.refresh()
+        #expect(settings.assign(launcherDefault, to: askAI, replacing: true) == .conflict(.launcher))
+        #expect(settings.hotKey(for: .launcher) == launcherDefault)
+        #expect(settings.hotKey(for: askAI) == nil)
+    }
+
+    @Test func theLauncherCanReplaceACommand() {
+        settings.refresh()
+        #expect(settings.assign(clipboardDefault, to: .launcher, replacing: true) == .assigned)
+        #expect(settings.hotKey(for: .launcher) == clipboardDefault)
+        #expect(settings.hotKey(for: .clipboardHistory) == nil)
+        #expect(registrar.liveCount == 1)
+    }
+
+    @Test func refusedReplaceRestoresBothKeys() {
+        settings.refresh()
+        settings.assign(commandShiftV, to: askAI)
+        settings.isSuspended = true
+        // Refuses only the new registration; the holder gets its key back.
+        let registrar = self.registrar
+        let refusingOnce = HotKeySettings(defaults: defaults) { key, handler in
+            let token = registrar.register(key, handler)
+            registrar.refused = []
+            return token
+        }
+        refusingOnce.refresh()
+        #expect(registrar.liveCount == 3)
+
+        registrar.refused = [binding(clipboardDefault)]
+        #expect(refusingOnce.assign(clipboardDefault, to: askAI, replacing: true) == .refused)
+        #expect(refusingOnce.hotKey(for: askAI) == commandShiftV)
+        #expect(refusingOnce.hotKey(for: .clipboardHistory) == clipboardDefault)
+        #expect(refusingOnce.unavailable.isEmpty)
+        #expect(registrar.liveCount == 3)
+        #expect(defaults.object(forKey: "hotkeys.clipboard-history") == nil)
+    }
+
+    @Test func replaceTakesAnUnavailableKey() {
+        registrar.refused = [binding(centerKey)]
+        settings.refresh()
+        settings.layoutDefaultsEnabled = true
+
+        #expect(settings.assign(centerKey, to: askAI, replacing: true) == .refused)
+        #expect(settings.unavailable == [.layout(.center)])
+        #expect(settings.hotKey(for: askAI) == nil)
+        #expect(settings.hotKey(for: .layout(.center)) == centerKey)
+
+        registrar.refused = []
+        #expect(settings.assign(centerKey, to: askAI, replacing: true) == .assigned)
+        #expect(settings.hotKey(for: askAI) == centerKey)
+        #expect(settings.hotKey(for: .layout(.center)) == nil)
+        #expect(settings.unavailable.isEmpty)
+    }
+
+    // MARK: Keys in effect
+
+    @Test func recordedKeyShadowsALayoutDefault() {
+        settings.refresh()
+        settings.assign(centerKey, to: askAI)
+        settings.layoutDefaultsEnabled = true
+        #expect(settings.hotKey(for: askAI) == centerKey)
+        #expect(settings.hotKey(for: .layout(.center)) == nil)
+        #expect(settings.isDefault(.layout(.center)))
+        #expect(registrar.liveCount == 19)
+
+        settings.assign(nil, to: askAI)
+        #expect(settings.hotKey(for: .layout(.center)) == centerKey)
+        #expect(registrar.liveCount == 19)
+    }
+
+    @Test func clearingWithoutADefaultStoresNothing() {
+        settings.refresh()
+        settings.assign(commandShiftV, to: askAI)
+        #expect(defaults.object(forKey: "hotkeys.ask-ai") != nil)
+        settings.assign(nil, to: askAI)
+        #expect(defaults.object(forKey: "hotkeys.ask-ai") == nil)
+        #expect(settings.isDefault(askAI))
+        #expect(settings.hotKey(for: askAI) == nil)
+    }
+
+    @Test func refusalAfterRemovalLeavesNoKey() {
+        settings.refresh()
+        settings.assign(nil, to: .clipboardHistory)
+        registrar.refused = [binding(commandShiftV)]
+        #expect(settings.assign(commandShiftV, to: .clipboardHistory) == .refused)
+        #expect(settings.hotKey(for: .clipboardHistory) == nil)
+        #expect(settings.unavailable.isEmpty)
+    }
+
+    @Test func duplicateStoredKeysGoToTheLauncher() {
+        defaults.set(commandShiftV.defaultsValue, forKey: "hotkeys.launcher")
+        defaults.set(commandShiftV.defaultsValue, forKey: "hotkeys.clipboard-history")
+        let second = FakeRegistrar()
+        let reloaded = Self.make(second, defaults)
+        reloaded.refresh()
+        #expect(reloaded.hotKey(for: .launcher) == commandShiftV)
+        #expect(reloaded.hotKey(for: .clipboardHistory) == nil)
+        #expect(second.bindings == [binding(commandShiftV)])
+    }
+
+    // MARK: Refusal and suspension
 
     @Test func refusalKeepsThePreviousKey() {
         registrar.refused = [binding(commandShiftV)]
@@ -158,7 +365,9 @@ struct HotKeySettingsTests {
         #expect(registrar.liveCount == 0)
 
         #expect(settings.assign(launcherDefault, to: .clipboardHistory) == .conflict(.launcher))
-        #expect(settings.assign(maximizeKey, to: .clipboardHistory) == .layoutConflict(.maximize))
+        settings.layoutDefaultsEnabled = true
+        #expect(settings.assign(maximizeKey, to: .clipboardHistory) == .conflict(.layout(.maximize)))
+        settings.layoutDefaultsEnabled = false
         #expect(settings.assign(commandShiftV, to: .clipboardHistory) == .assigned)
         #expect(registrar.liveCount == 0)
 
@@ -193,15 +402,38 @@ struct HotKeySettingsTests {
     }
 }
 
+struct SystemShortcutReaderTests {
+    @Test func plainEntriesKeepTheirModifiers() {
+        #expect(SystemShortcutReader.binding(keyCode: 49, modifiers: 256) == WindowHotKeyBinding(HotKey.commandSpace))
+        #expect(SystemShortcutReader.binding(keyCode: 3, modifiers: 4096)
+            == WindowHotKeyBinding(keyCode: 3, modifiers: UInt32(controlKey)))
+    }
+
+    @Test func functionKeysIgnoreTheExtraBit() {
+        #expect(SystemShortcutReader.binding(keyCode: 123, modifiers: 0x21000)
+            == WindowHotKeyBinding(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey)))
+        #expect(SystemShortcutReader.binding(keyCode: 122, modifiers: 0x20000)
+            == WindowHotKeyBinding(keyCode: UInt32(kVK_F1), modifiers: 0))
+    }
+
+    @Test func globeShortcutsAndEmptyEntriesAreSkipped() {
+        #expect(SystemShortcutReader.binding(keyCode: 3, modifiers: 0x21000) == nil)
+        #expect(SystemShortcutReader.binding(keyCode: 8, modifiers: 0x21000) == nil)
+        #expect(SystemShortcutReader.binding(keyCode: 42, modifiers: 0x20100) == nil)
+        #expect(SystemShortcutReader.binding(keyCode: -1, modifiers: 0) == nil)
+    }
+}
+
 @MainActor
 struct SettingsModelTests {
     let clips = ClipFixture()
     let snippets = SnippetFixture()
     let defaults: UserDefaults
     let registrar = FakeRegistrar()
-    let layoutRegistrar = FakeRegistrar()
     let permission = FakePermission(granted: true)
     private let keys = CountingKeys()
+    private let systemShortcuts = FakeSystemShortcuts()
+    let keyboardSettingsOpens = LauncherModelTests.Counter()
     let hotKeys: HotKeySettings
     let model: SettingsModel
 
@@ -209,7 +441,6 @@ struct SettingsModelTests {
         let defaults = UserDefaults(suiteName: "MaceySettingsTests-\(UUID().uuidString)")!
         self.defaults = defaults
         let registrar = self.registrar
-        let layoutRegistrar = self.layoutRegistrar
         hotKeys = HotKeySettings(defaults: defaults) { registrar.register($0, $1) }
         let expander = SnippetExpander(
             store: SnippetStore(fileURL: snippets.fileURL),
@@ -224,19 +455,16 @@ struct SettingsModelTests {
             defaults: snippets.defaults,
             retryInterval: 0
         )
-        let windowHotKeys = WindowHotKeys(
-            manager: WindowManager(access: FakeWindowAccess(), permission: permission) {},
-            frontApps: FakeFrontApps(),
-            defaults: defaults
-        ) { layoutRegistrar.register($0, $1) }
+        let keyboardSettingsOpens = self.keyboardSettingsOpens
         model = SettingsModel(
             hotKeys: hotKeys,
             clipboardStore: ClipboardStore(directory: clips.directory, defaults: clips.defaults),
             expander: expander,
-            windowHotKeys: windowHotKeys,
             permission: permission,
             keys: keys,
-            defaults: defaults
+            systemShortcuts: systemShortcuts,
+            defaults: defaults,
+            openKeyboardSettings: { keyboardSettingsOpens.count += 1 }
         )
         hotKeys.refresh()
     }
@@ -254,6 +482,8 @@ struct SettingsModelTests {
         permission.isGranted = false
         #expect(keys.loads == 0)
         #expect(permission.requests == 0)
+        #expect(systemShortcuts.reads == 0)
+        #expect(model.tab == .general)
         #expect(!model.hasAPIKey)
         #expect(!model.accessibilityGranted)
     }
@@ -265,6 +495,7 @@ struct SettingsModelTests {
         #expect(model.hasAPIKey)
         #expect(model.accessibilityGranted)
         #expect(model.selectedModelID == "claude-haiku-5-5")
+        #expect(systemShortcuts.reads == 1)
         #expect(permission.requests == 0)
     }
 
@@ -298,14 +529,17 @@ struct SettingsModelTests {
 
     @Test func noticesExplainWhyAHotkeyWasNotSet() {
         model.beginRecording(.clipboardHistory)
-        model.finishRecording(HotKeyAction.launcher.defaultHotKey)
+        model.finishRecording(HotKeyAction.launcher.defaultHotKey!)
         #expect(model.hotKeyNotice(for: .clipboardHistory) == "Already used by Show Macey.")
         #expect(model.hotKeyNotice(for: .launcher) == nil)
+        #expect(model.conflict == nil)
 
+        model.windowHotKeysEnabled = true
         model.beginRecording(.clipboardHistory)
         #expect(model.hotKeyNotice(for: .clipboardHistory) == nil)
         model.finishRecording(maximizeKey)
-        #expect(model.hotKeyNotice(for: .clipboardHistory) == "Used by the Maximize layout hotkey.")
+        #expect(model.hotKeyNotice(for: .clipboardHistory) == "Ctrl Opt Return is used by Maximize.")
+        model.windowHotKeysEnabled = false
 
         registrar.refused = [binding(commandShiftV)]
         model.beginRecording(.clipboardHistory)
@@ -316,7 +550,7 @@ struct SettingsModelTests {
     }
 
     @Test func unavailableHotkeyHasANotice() {
-        registrar.refused = [binding(HotKeyAction.launcher.defaultHotKey)]
+        registrar.refused = [binding(HotKeyAction.launcher.defaultHotKey!)]
         hotKeys.isSuspended = true
         hotKeys.isSuspended = false
         #expect(model.hotKeyNotice(for: .launcher) == "Not available. Another app may be using it.")
@@ -368,10 +602,105 @@ struct SettingsModelTests {
     @Test func restoreDefaultReportsAConflict() {
         model.clearHotKey(.clipboardHistory)
         model.beginRecording(.launcher)
-        model.finishRecording(HotKeyAction.clipboardHistory.defaultHotKey)
+        model.finishRecording(HotKeyAction.clipboardHistory.defaultHotKey!)
         model.restoreDefault(.clipboardHistory)
         #expect(hotKeys.hotKey(for: .clipboardHistory) == nil)
         #expect(model.hotKeyNotice(for: .clipboardHistory) == "Already used by Show Macey.")
+    }
+
+    @Test func replaceMovesTheConflictingKey() {
+        let clipboardDefault = HotKeyAction.clipboardHistory.defaultHotKey!
+        model.beginRecording(snippetSearch)
+        model.finishRecording(HotKeyAction.launcher.defaultHotKey!)
+        model.beginRecording(askAI)
+        model.finishRecording(clipboardDefault)
+        #expect(model.conflict == HotKeyConflict(action: askAI, hotKey: clipboardDefault, holder: .clipboardHistory))
+        #expect(model.hotKeyNotice(for: askAI) == "Ctrl Opt V is used by Clipboard History.")
+        #expect(hotKeys.hotKey(for: askAI) == nil)
+
+        model.replaceConflict()
+        #expect(model.conflict == nil)
+        #expect(hotKeys.hotKey(for: askAI) == clipboardDefault)
+        #expect(hotKeys.hotKey(for: .clipboardHistory) == nil)
+        #expect(HotKeyAction.allCases.allSatisfy { model.hotKeyNotice(for: $0) == nil })
+        #expect(isLive(askAI))
+    }
+
+    @Test func recordingAgainDropsTheConflict() {
+        model.beginRecording(askAI)
+        model.finishRecording(HotKeyAction.clipboardHistory.defaultHotKey!)
+        #expect(model.conflict != nil)
+        model.beginRecording(.launcher)
+        #expect(model.conflict == nil)
+        model.cancelRecording()
+        model.replaceConflict()
+        #expect(hotKeys.hotKey(for: askAI) == nil)
+    }
+
+    @Test func anAssignmentClearsOtherNotices() {
+        model.beginRecording(askAI)
+        model.finishRecording(HotKeyAction.launcher.defaultHotKey!)
+        #expect(model.hotKeyNotice(for: askAI) != nil)
+        model.beginRecording(.clipboardHistory)
+        model.finishRecording(commandShiftV)
+        #expect(model.hotKeyNotice(for: askAI) == nil)
+    }
+
+    @Test func configureRecordsInTheShortcutsTab() {
+        model.configure(.layout(.leftHalf))
+        #expect(model.tab == .shortcuts)
+        #expect(model.recording == .layout(.leftHalf))
+        #expect(hotKeys.isSuspended)
+        #expect(registrar.liveCount == 0)
+    }
+
+    @Test func shadowedDefaultHasANotice() {
+        model.beginRecording(askAI)
+        model.finishRecording(centerKey)
+        #expect(model.hotKeyNotice(for: .layout(.center)) == nil)
+        model.windowHotKeysEnabled = true
+        #expect(model.hotKeyNotice(for: .layout(.center)) == "Ctrl Opt C is used by Ask AI.")
+    }
+
+    @Test func systemHeldHotkeyHasANotice() {
+        systemShortcuts.shortcuts = [binding(HotKeyAction.clipboardHistory.defaultHotKey!)]
+        #expect(model.hotKeyNotice(for: .clipboardHistory) == nil)
+        model.reload()
+        #expect(model.hotKeyNotice(for: .clipboardHistory) == "macOS is using Ctrl Opt V. "
+            + "Turn that shortcut off in System Settings > Keyboard > Keyboard Shortcuts.")
+        #expect(model.hotKeyNotice(for: .launcher) == nil)
+    }
+
+    // MARK: Cmd Space
+
+    @Test func useCommandSpaceAssignsTheLauncher() {
+        model.reload()
+        #expect(model.commandSpaceStatus == .available)
+        model.beginRecording(askAI)
+        model.useCommandSpace()
+        #expect(model.recording == nil)
+        #expect(hotKeys.hotKey(for: .launcher) == .commandSpace)
+        #expect(model.commandSpaceStatus == .active)
+        #expect(isLive(.launcher))
+    }
+
+    @Test func useCommandSpaceDoesNothingWhileHeld() {
+        systemShortcuts.shortcuts = [binding(.commandSpace)]
+        model.reload()
+        #expect(model.commandSpaceStatus == .heldBySystem)
+        model.useCommandSpace()
+        #expect(hotKeys.isDefault(.launcher))
+        #expect(model.commandSpaceStatus == .heldBySystem)
+
+        systemShortcuts.shortcuts = []
+        model.reload()
+        #expect(model.commandSpaceStatus == .available)
+    }
+
+    @Test func opensKeyboardSettings() {
+        model.openKeyboardSettings()
+        #expect(keyboardSettingsOpens.count == 1)
+        #expect(SettingsModel.keyboardSettingsURL.scheme == "x-apple.systempreferences")
     }
 
     // MARK: Features
@@ -383,7 +712,7 @@ struct SettingsModelTests {
         #expect(snippets.defaults.bool(forKey: "snippets.expansionEnabled"))
         model.windowHotKeysEnabled = true
         #expect(defaults.bool(forKey: "windows.hotkeysEnabled"))
-        #expect(layoutRegistrar.liveCount == 17)
+        #expect(registrar.liveCount == 19)
         #expect(permission.requests == 0)
 
         model.clipboardEnabled = false

@@ -5,6 +5,7 @@ import Observation
 /// `.screenCommand` and `.dismissingCommand` ids the Window Management screen handles.
 public enum WindowCommand {
     public static let apply = "apply"
+    public static let setHotkey = "set-hotkey"
     public static let hotkeysOn = "hotkeys-on"
     public static let hotkeysOff = "hotkeys-off"
     public static let allowAccess = "allow-access"
@@ -25,7 +26,7 @@ public final class WindowsScreenModel: ScreenModel {
     public let context: WindowDisplayContext?
 
     @ObservationIgnored private let manager: WindowManager
-    @ObservationIgnored let hotKeys: WindowHotKeys
+    @ObservationIgnored let hotKeys: HotKeySettings
     @ObservationIgnored private let permission: any AccessibilityPermission
 
     private var storedQuery: String
@@ -34,7 +35,7 @@ public final class WindowsScreenModel: ScreenModel {
     public init(
         query: String,
         manager: WindowManager,
-        hotKeys: WindowHotKeys,
+        hotKeys: HotKeySettings,
         frontApps: any FrontAppProviding,
         permission: any AccessibilityPermission
     ) {
@@ -69,11 +70,18 @@ public final class WindowsScreenModel: ScreenModel {
         let applyEffect: ActionEffect = permission.isGranted && target != nil
             ? .dismissingCommand(WindowCommand.apply)
             : .screenCommand(WindowCommand.apply)
-        var actions = [ResultAction(id: WindowCommand.apply, title: "Apply Layout", effect: applyEffect)]
+        var actions = [
+            ResultAction(id: WindowCommand.apply, title: "Apply Layout", effect: applyEffect),
+            ResultAction(
+                id: WindowCommand.setHotkey,
+                title: "Set Hotkey\u{2026}",
+                effect: .configureHotKey(layout.commandID)
+            ),
+        ]
         actions.append(
-            hotKeys.isEnabled
-                ? command(WindowCommand.hotkeysOff, "Turn Off Layout Hotkeys")
-                : command(WindowCommand.hotkeysOn, "Turn On Layout Hotkeys")
+            hotKeys.layoutDefaultsEnabled
+                ? command(WindowCommand.hotkeysOff, "Turn Off Default Layout Hotkeys")
+                : command(WindowCommand.hotkeysOn, "Turn On Default Layout Hotkeys")
         )
         if !permission.isGranted {
             actions.append(command(WindowCommand.allowAccess, "Allow Window Control"))
@@ -106,13 +114,16 @@ public final class WindowsScreenModel: ScreenModel {
     }
 
     public var hotkeyStatus: String {
-        if !hotKeys.isEnabled {
-            return "Off"
-        }
-        if let selectedLayout, hotKeys.unavailable.contains(selectedLayout) {
+        guard let selectedLayout else { return "Off" }
+        if hotKeys.unavailable.contains(.layout(selectedLayout)) {
             return "Unavailable"
         }
-        return "On"
+        return hotkeyLabel(for: selectedLayout) == nil ? "Off" : "On"
+    }
+
+    /// The label of the layout's hotkey in effect, nil when it has none.
+    public func hotkeyLabel(for layout: WindowLayout) -> String? {
+        hotKeys.hotKey(for: .layout(layout))?.label
     }
 
     public func moveSelection(by delta: Int) {
@@ -134,12 +145,12 @@ public final class WindowsScreenModel: ScreenModel {
             guard let selectedLayout else { return }
             manager.perform(selectedLayout, on: target)
         case WindowCommand.hotkeysOn:
-            hotKeys.isEnabled = true
+            hotKeys.layoutDefaultsEnabled = true
             if !permission.isGranted {
                 permission.request()
             }
         case WindowCommand.hotkeysOff:
-            hotKeys.isEnabled = false
+            hotKeys.layoutDefaultsEnabled = false
         case WindowCommand.allowAccess:
             permission.request()
         default:

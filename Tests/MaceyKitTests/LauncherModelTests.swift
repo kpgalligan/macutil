@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MaceyCore
 @testable import MaceyKit
@@ -240,5 +241,24 @@ struct LauncherModelTests {
         model.prepareForShow()
         #expect(model.stack.count == 1)
         #expect(model.topScreenID == nil)
+    }
+
+    // MARK: Hotkeys
+
+    @Test func configureHotKeyDismissesWithoutRecordingUsage() throws {
+        let result = SearchResult.command(CommandCatalog.askAI)
+        model.perform(try #require(result.actions.last), on: result)
+        #expect(performer.effects == [.configureHotKey("macey.ask-ai")])
+        #expect(dismissals == 1)
+        #expect(usage.history.records.isEmpty)
+    }
+
+    @Test func performerPassesTheCommandToConfigure() {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var configured: [String] = []
+        let performer = SystemActionPerformer(pasteboard: pasteboard, configureHotKey: { configured.append($0) })
+        performer.perform(.configureHotKey("macey.ask-ai"))
+        #expect(configured == ["macey.ask-ai"])
     }
 }

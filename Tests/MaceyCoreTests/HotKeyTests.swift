@@ -54,9 +54,53 @@ struct HotKeyTests {
 
     @Test func defaultHotKeys() {
         #expect(HotKeyAction.launcher.defaultHotKey == HotKey(keyCode: 49, modifiers: [.option], keyLabel: ""))
-        #expect(HotKeyAction.launcher.defaultHotKey.label == "Opt Space")
+        #expect(HotKeyAction.launcher.defaultHotKey?.label == "Opt Space")
         #expect(HotKeyAction.clipboardHistory.defaultHotKey == HotKey(keyCode: 9, modifiers: [.control, .option], keyLabel: ""))
-        #expect(HotKeyAction.clipboardHistory.defaultHotKey.label == "Ctrl Opt V")
+        #expect(HotKeyAction.clipboardHistory.defaultHotKey?.label == "Ctrl Opt V")
+        #expect(HotKeyAction.layout(.nextDisplay).defaultHotKey?.label == "Ctrl Opt Cmd Right")
+        #expect(HotKeyAction.command(CommandCatalog.askAI).defaultHotKey == nil)
+        #expect(HotKey.commandSpace.label == "Cmd Space")
+
+        let defaults = HotKeyAction.allCases.compactMap(\.defaultHotKey)
+        #expect(defaults.count == 19)
+        #expect(Set(defaults).count == 19)
+    }
+
+    @Test func actionsAreTheLauncherAndRootCommands() {
+        let actions = HotKeyAction.allCases
+        #expect(actions.count == 24)
+        #expect(actions.first == .launcher)
+        #expect(Set(actions.map(\.id)).count == 24)
+        #expect(Set(actions.map(\.defaultsKey)).count == 24)
+        #expect(!actions.contains { $0.id == "macey.web-search" })
+        #expect(actions.dropFirst().map(\.id) == CommandCatalog.all.filter(\.listedInRoot).map(\.id))
+        #expect(HotKeyAction.launcher.target == nil)
+        #expect(actions.dropFirst().allSatisfy { $0.target != nil })
+    }
+
+    @Test func actionDefaultsKeys() {
+        #expect(HotKeyAction.launcher.defaultsKey == "hotkeys.launcher")
+        #expect(HotKeyAction.clipboardHistory.defaultsKey == "hotkeys.clipboard-history")
+        #expect(HotKeyAction.layout(.leftHalf).defaultsKey == "hotkeys.window.left-half")
+    }
+
+    @Test func actionsResolveByID() {
+        #expect(HotKeyAction.command(id: "macey.web-search") == nil)
+        #expect(HotKeyAction.command(id: "macey.clipboard-history") == .clipboardHistory)
+        #expect(HotKeyAction.command(id: "macey.window.center") == .layout(.center))
+        #expect(HotKeyAction.command(id: "macey.window.center")?.layout == .center)
+        #expect(HotKeyAction.clipboardHistory.layout == nil)
+    }
+
+    @Test func commandRowsOfferAHotkey() {
+        for command in CommandCatalog.all where command.listedInRoot {
+            let actions = SearchResult.command(command).actions
+            let isLayout = HotKeyAction.command(command).layout != nil
+            #expect(actions.map(\.title) == [isLayout ? "Run Command" : "Open Command", "Set Hotkey\u{2026}"])
+            #expect(actions.last?.id == "set-hotkey")
+            #expect(actions.last?.effect == .configureHotKey(command.id))
+        }
+        #expect(SearchResult.fallback(CommandCatalog.askAI, query: "q").actions.count == 1)
     }
 
     // MARK: Settings command
@@ -73,7 +117,7 @@ struct HotKeyTests {
         let first = try #require(sections("set").first?.results.first)
         #expect(first.id == "macey.settings")
         #expect(first.title == "Macey Settings")
-        #expect(first.actions.map(\.effect) == [.openSettings])
+        #expect(first.actions.map(\.effect) == [.openSettings, .configureHotKey("macey.settings")])
     }
 
     @Test func settingsIsNotListedWhenEmptyOrAsFallback() throws {
