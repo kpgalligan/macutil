@@ -27,7 +27,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let frontApps = FrontAppTracker()
         let permission = SystemAccessibilityPermission()
         let windowManager = WindowManager(access: SystemWindowAccess(), permission: permission)
-        let hotKeys = HotKeySettings()
+        let hotKeys = HotKeySettings(character: KeyboardLayout.character(for:))
         hotKeySettings = hotKeys
         let performer = SystemActionPerformer(
             applyLayout: { layout in

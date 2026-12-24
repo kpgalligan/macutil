@@ -44,6 +44,7 @@ public final class HotKeySettings {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let register: @MainActor (WindowHotKeyBinding, @escaping @MainActor () -> Void) -> AnyObject?
+    @ObservationIgnored private let character: @MainActor (UInt32) -> String?
     @ObservationIgnored private var registrations: [HotKeyAction: Registration] = [:]
     @ObservationIgnored public var onFire: (@MainActor (HotKeyAction) -> Void)?
 
@@ -55,13 +56,16 @@ public final class HotKeySettings {
     /// Actions whose registration was refused. Each has a key in effect.
     public private(set) var unavailable: Set<HotKeyAction> = []
 
+    /// `character` gives what a key code types on the user's keyboard layout, for labels.
     public init(
         defaults: UserDefaults = .standard,
         register: @escaping @MainActor (WindowHotKeyBinding, @escaping @MainActor () -> Void) -> AnyObject? = {
             GlobalHotKey(keyCode: $0.keyCode, modifiers: $0.modifiers, handler: $1)
-        }
+        },
+        character: @escaping @MainActor (UInt32) -> String? = { _ in nil }
     ) {
         self.defaults = defaults
+        self.character = character
         self.register = register
         self.storedLayoutDefaults = defaults.bool(forKey: Self.layoutDefaultsKey)
         for action in HotKeyAction.allCases {
@@ -72,13 +76,13 @@ public final class HotKeySettings {
 
     /// The key in effect; nil when there is none, it was removed, or another action holds it.
     public func hotKey(for action: HotKeyAction) -> HotKey? {
-        hotKeys[action]
+        hotKeys[action].map(labeled)
     }
 
     /// nil for a layout while `layoutDefaultsEnabled` is false.
     public func defaultHotKey(for action: HotKeyAction) -> HotKey? {
         if action.layout != nil, !storedLayoutDefaults { return nil }
-        return action.defaultHotKey
+        return action.defaultHotKey.map(labeled)
     }
 
     /// Whether nothing is stored for `action`.
@@ -169,6 +173,10 @@ public final class HotKeySettings {
     }
 
     // MARK: - Private
+
+    private func labeled(_ hotKey: HotKey) -> HotKey {
+        hotKey.relabeled(character: character(hotKey.keyCode))
+    }
 
     @discardableResult
     private func activate(_ hotKey: HotKey, for action: HotKeyAction) -> Bool {

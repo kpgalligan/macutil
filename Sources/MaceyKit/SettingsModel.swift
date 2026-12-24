@@ -28,6 +28,7 @@ public struct HotKeyConflict: Equatable, Sendable {
 @MainActor
 @Observable
 public final class SettingsModel {
+    private static let allowAccessibility = "Allow Macey in System Settings > Privacy & Security."
     static let unavailableNotice = "Not available. Another app may be using it."
     public static let keyboardSettingsURL = URL(
         string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
@@ -45,8 +46,7 @@ public final class SettingsModel {
     public var tab: SettingsTab = .general
     /// The action whose recorder is capturing; every hotkey is suspended meanwhile.
     public private(set) var recording: HotKeyAction?
-    /// A replaceable conflict waiting for an answer.
-    public private(set) var conflict: HotKeyConflict?
+    private var pendingConflict: HotKeyConflict?
     public private(set) var accessibilityGranted = false
     public private(set) var hasAPIKey = false
     public private(set) var keyNotice: String?
@@ -78,9 +78,17 @@ public final class SettingsModel {
 
     // MARK: Hotkeys
 
+    /// A replaceable conflict waiting for an answer; nil once the holder no longer has the hotkey.
+    public var conflict: HotKeyConflict? {
+        guard let pendingConflict,
+              hotKeys.action(holding: pendingConflict.hotKey) == pendingConflict.holder
+        else { return nil }
+        return pendingConflict
+    }
+
     public func beginRecording(_ action: HotKeyAction) {
         notices[action] = nil
-        conflict = nil
+        pendingConflict = nil
         recording = action
         hotKeys.isSuspended = true
     }
@@ -180,9 +188,14 @@ public final class SettingsModel {
     }
 
     public var accessibilityNotice: String? {
-        guard snippetExpansionEnabled || windowHotKeysEnabled, !accessibilityGranted else { return nil }
-        return "Snippet expansion and layout hotkeys need Accessibility. "
-            + "Allow Macey in System Settings > Privacy & Security."
+        guard snippetExpansionEnabled || hasLayoutHotKey, !accessibilityGranted else { return nil }
+        return "Snippet expansion and layout hotkeys need Accessibility. " + Self.allowAccessibility
+    }
+
+    /// Shown beside the layout hotkeys.
+    public var layoutAccessibilityNotice: String? {
+        guard hasLayoutHotKey, !accessibilityGranted else { return nil }
+        return "Layout hotkeys need Accessibility. " + Self.allowAccessibility
     }
 
     public func requestAccessibility() {
@@ -228,6 +241,11 @@ public final class SettingsModel {
 
     // MARK: - Private
 
+    /// Whether any layout has a hotkey in effect, its own or a default.
+    private var hasLayoutHotKey: Bool {
+        HotKeyAction.allCases.contains { $0.layout != nil && hotKeys.hotKey(for: $0) != nil }
+    }
+
     private func endRecording() {
         guard recording != nil else { return }
         recording = nil
@@ -235,15 +253,16 @@ public final class SettingsModel {
     }
 
     private func assign(_ hotKey: HotKey?, to action: HotKeyAction, replacing: Bool = false) {
-        conflict = nil
+        pendingConflict = nil
         switch hotKeys.assign(hotKey, to: action, replacing: replacing) {
         case .assigned:
             notices = [:]
+            if hotKey != nil, action.layout != nil { requestAccessibilityIfNeeded() }
         case .conflict(.launcher):
             notices[action] = "Already used by \(HotKeyAction.launcher.title)."
         case .conflict(let holder):
             if let hotKey {
-                conflict = HotKeyConflict(action: action, hotKey: hotKey, holder: holder)
+                pendingConflict = HotKeyConflict(action: action, hotKey: hotKey, holder: holder)
             }
         case .refused:
             notices[action] = Self.unavailableNotice

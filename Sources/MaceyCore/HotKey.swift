@@ -54,6 +54,14 @@ public struct HotKey: Hashable, Sendable {
         return HotKey(keyCode: UInt32(keyCode), modifiers: modifiers, keyLabel: keyLabel)
     }
 
+    /// The same physical key, named by the character it types. Named keys such as Space keep their
+    /// name, as does any key when `character` isn't printable.
+    public func relabeled(character: String?) -> HotKey {
+        if let code = UInt16(exactly: keyCode), Self.namedKeys[code] != nil { return self }
+        guard let keyLabel = Self.printableLabel(character) else { return self }
+        return HotKey(keyCode: keyCode, modifiers: modifiers, keyLabel: keyLabel)
+    }
+
     public var defaultsValue: [String: Any] {
         [
             "keyCode": Int(keyCode),

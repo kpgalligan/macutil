@@ -32,11 +32,7 @@ struct SettingsView: View {
                 Toggle("Clipboard History", isOn: $model.clipboardEnabled)
                 Toggle("Snippet keyword expansion", isOn: $model.snippetExpansionEnabled)
                 if let notice = model.accessibilityNotice {
-                    HStack {
-                        caption(notice)
-                        Spacer(minLength: 12)
-                        Button("Allow") { model.requestAccessibility() }
-                    }
+                    accessibilityRow(notice)
                 }
             }
             Section("Ask AI") {
@@ -73,6 +69,9 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Default layout hotkeys", isOn: $model.windowHotKeysEnabled)
                         caption("Ctrl Opt with arrows and letters, for layouts without a hotkey of their own.")
+                    }
+                    if let notice = model.layoutAccessibilityNotice {
+                        accessibilityRow(notice)
                     }
                     ForEach(HotKeyAction.allCases.filter { $0.layout != nil }) { action in
                         hotKeyRow(action)
@@ -164,6 +163,14 @@ struct SettingsView: View {
                 Button("Save", action: saveKey)
                     .disabled(newKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+        }
+    }
+
+    private func accessibilityRow(_ notice: String) -> some View {
+        HStack {
+            caption(notice)
+            Spacer(minLength: 12)
+            Button("Allow") { model.requestAccessibility() }
         }
     }
 

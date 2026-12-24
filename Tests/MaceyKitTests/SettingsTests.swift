@@ -741,6 +741,52 @@ struct SettingsModelTests {
         #expect(permission.requests == 1)
     }
 
+    @Test func recordedLayoutHotKeyNeedsAccessibility() {
+        permission.isGranted = false
+        model.reload()
+        let requests = permission.requests
+        #expect(model.layoutAccessibilityNotice == nil)
+
+        model.beginRecording(.layout(.center))
+        model.finishRecording(HotKey(keyCode: 8, modifiers: [.command, .control], keyLabel: "C"))
+        #expect(!model.windowHotKeysEnabled)
+        #expect(permission.requests == requests + 1)
+        #expect(model.layoutAccessibilityNotice != nil)
+        #expect(model.accessibilityNotice != nil)
+
+        model.clearHotKey(.layout(.center))
+        #expect(permission.requests == requests + 1)
+        #expect(model.layoutAccessibilityNotice == nil)
+    }
+
+    @Test func conflictEndsWhenTheHolderLosesItsHotKey() {
+        model.windowHotKeysEnabled = true
+        model.beginRecording(.clipboardHistory)
+        model.finishRecording(HotKey(keyCode: 36, modifiers: [.control, .option], keyLabel: "Return"))
+        #expect(model.conflict?.holder == .layout(.maximize))
+
+        model.windowHotKeysEnabled = false
+        #expect(model.conflict == nil)
+        #expect(model.hotKeyNotice(for: .clipboardHistory) == nil)
+    }
+
+    @Test func labelsFollowTheKeyboardLayout() {
+        // Colemak: the US F and E keys type T and F.
+        let registrar = self.registrar
+        let colemak: [UInt32: String] = [3: "t", 14: "f", 123: "\u{F702}"]
+        let settings = HotKeySettings(
+            defaults: defaults,
+            register: { registrar.register($0, $1) },
+            character: { colemak[$0] }
+        )
+        settings.layoutDefaultsEnabled = true
+        #expect(settings.hotKey(for: .layout(.centerThird))?.label == "Ctrl Opt T")
+        #expect(settings.hotKey(for: .layout(.firstTwoThirds))?.label == "Ctrl Opt F")
+        #expect(settings.hotKey(for: .layout(.leftHalf))?.label == "Ctrl Opt Left")
+        #expect(settings.hotKey(for: .layout(.center))?.label == "Ctrl Opt C")
+        #expect(settings.hotKey(for: .layout(.centerThird))?.keyCode == 3)
+    }
+
     @Test func accessibilityNoticeNeedsAFeatureAndNoPermission() {
         permission.isGranted = false
         model.reload()
