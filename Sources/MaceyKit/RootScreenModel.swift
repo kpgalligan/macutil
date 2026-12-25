@@ -20,6 +20,8 @@ public final class RootScreenModel: ScreenModel {
     @ObservationIgnored private var scanGeneration = 0
     @ObservationIgnored private var explicitlySelected = false
     @ObservationIgnored private let usage: UsageStore
+    @ObservationIgnored private let now: @MainActor () -> Date
+    @ObservationIgnored private var evaluationDate: Date
     @ObservationIgnored private var apps: [AppEntry] = []
     @ObservationIgnored private var fileEntries: [FileEntry] = []
     @ObservationIgnored private var lookupGeneration = 0
@@ -32,8 +34,11 @@ public final class RootScreenModel: ScreenModel {
 
     public init(
         indexer: AppIndexer, catalog: [CommandDescriptor], files: any FileSearching, usage: UsageStore,
-        preferences: LauncherPreferencesStore? = nil
+        preferences: LauncherPreferencesStore? = nil,
+        now: @escaping @MainActor () -> Date = { Date() }
     ) {
+        self.now = now
+        evaluationDate = now()
         self.preferences = preferences
         self.indexer = indexer
         self.catalog = catalog
@@ -45,6 +50,7 @@ public final class RootScreenModel: ScreenModel {
     public var query: String {
         get { storedQuery }
         set {
+            evaluationDate = now()
             explicitlySelected = false
             storedQuery = newValue
             fileEntries = []
@@ -96,7 +102,8 @@ public final class RootScreenModel: ScreenModel {
     }
 
     public func preferencesDidChange() {
-        if !search.shouldSearchFiles(for: storedQuery) { fileEntries = [] }
+        evaluationDate = now()
+        if !search.shouldSearchFiles(for: storedQuery, now: evaluationDate) { fileEntries = [] }
         recomputeKeepingSelection(catalogChanged: true)
         scheduleFileLookup()
     }
@@ -106,7 +113,7 @@ public final class RootScreenModel: ScreenModel {
     }
 
     private func recompute() {
-        content = search.content(for: storedQuery, files: fileEntries, now: Date())
+        content = search.content(for: storedQuery, files: fileEntries, now: evaluationDate)
     }
 
     private func recomputeKeepingSelection(catalogChanged: Bool = false) {
@@ -128,7 +135,7 @@ public final class RootScreenModel: ScreenModel {
         lookupGeneration += 1
 
         let name = LauncherDestination.searchText(storedQuery)
-        guard search.shouldSearchFiles(for: name) else { return }
+        guard search.shouldSearchFiles(for: name, now: evaluationDate) else { return }
 
         let generation = lookupGeneration
         let requested = storedQuery

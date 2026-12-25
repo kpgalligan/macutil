@@ -68,10 +68,10 @@ struct HotKeyTests {
 
     @Test func actionsAreTheLauncherAndRootCommands() {
         let actions = HotKeyAction.allCases
-        #expect(actions.count == 24)
+        #expect(actions.count == 27)
         #expect(actions.first == .launcher)
-        #expect(Set(actions.map(\.id)).count == 24)
-        #expect(Set(actions.map(\.defaultsKey)).count == 24)
+        #expect(Set(actions.map(\.id)).count == 27)
+        #expect(Set(actions.map(\.defaultsKey)).count == 27)
         #expect(!actions.contains { $0.id == "macey.web-search" })
         #expect(actions.dropFirst().map(\.id) == CommandCatalog.all.filter(\.listedInRoot).map(\.id))
         #expect(HotKeyAction.launcher.target == nil)
@@ -95,12 +95,35 @@ struct HotKeyTests {
     @Test func commandRowsOfferAHotkey() {
         for command in CommandCatalog.all where command.listedInRoot {
             let actions = SearchResult.command(command).actions
-            let isLayout = HotKeyAction.command(command).layout != nil
-            #expect(actions.map(\.title) == [isLayout ? "Run Command" : "Open Command", "Set Hotkey\u{2026}"])
+            let runs = HotKeyAction.command(command).layout != nil || CommandCatalog.systemCommands.contains(command)
+            #expect(actions.map(\.title) == [runs ? "Run Command" : "Open Command", "Set Hotkey\u{2026}"])
             #expect(actions.last?.id == "set-hotkey")
             #expect(actions.last?.effect == .configureHotKey(command.id))
         }
         #expect(SearchResult.fallback(CommandCatalog.askAI, query: "q").actions.count == 1)
+    }
+
+    @Test func systemCommandsAreSearchableAndBindable() throws {
+        let commands = CommandCatalog.systemCommands
+        #expect(commands.map(\.id) == ["macey.system.lock-screen", "macey.system.sleep-displays", "macey.system.sleep-mac"])
+        #expect(commands.map(\.title) == ["Lock Screen", "Sleep Displays", "Sleep Mac"])
+        #expect(commands.map(\.symbol) == ["lock.fill", "display", "moon.fill"])
+        for (command, system) in zip(commands, SystemCommand.allCases) {
+            let action = try #require(HotKeyAction.command(id: command.id))
+            #expect(action.target == .system(system))
+            #expect(action.defaultHotKey == nil)
+            #expect(action.defaultsKey == "hotkeys.system.\(system.rawValue)")
+            #expect(command.alias == nil)
+            #expect(command.effect(query: "anything") == .system(system))
+            let row = try #require(sections(command.title).first?.results.first)
+            #expect(row.id == command.id)
+            #expect(row.actions.first?.id == "run-command")
+            #expect(row.actions.first?.effect == .system(system))
+        }
+        #expect(sections("").flatMap(\.results).map(\.id) == [
+            "macey.clipboard-history", "macey.snippets", "macey.ask-ai", "macey.window-management", "macey.file-search",
+        ])
+        #expect(sections("zzqx").flatMap(\.results).map(\.id) == ["macey.ask-ai", "macey.file-search", "macey.web-search"])
     }
 
     // MARK: Settings command

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import MaceyCore
 
-/// Performs effects with NSWorkspace and NSPasteboard. Needs no extra permissions.
+/// Performs effects with NSWorkspace, NSPasteboard and injected handlers.
 @MainActor
 public final class SystemActionPerformer: ActionPerforming {
     private let pasteboard: NSPasteboard
@@ -10,14 +10,24 @@ public final class SystemActionPerformer: ActionPerforming {
     private let openSettings: (@MainActor () -> Void)?
     private let quitApplication: (@MainActor (URL) -> Void)?
     private let configureHotKey: (@MainActor (String) -> Void)?
+    private let runSystemCommand: (@MainActor (SystemCommand) -> Void)?
+
+    public convenience init(
+        pasteboard: NSPasteboard = .general,
+        applyLayout: @escaping @MainActor (WindowLayout) -> Void
+    ) {
+        self.init(pasteboard: pasteboard, applyLayout: applyLayout, runSystemCommand: nil)
+    }
 
     public init(
         pasteboard: NSPasteboard = .general,
         applyLayout: (@MainActor (WindowLayout) -> Void)? = nil,
         openSettings: (@MainActor () -> Void)? = nil,
         configureHotKey: (@MainActor (String) -> Void)? = nil,
-        quitApplication: (@MainActor (URL) -> Void)? = nil
+        quitApplication: (@MainActor (URL) -> Void)? = nil,
+        runSystemCommand: (@MainActor (SystemCommand) -> Void)? = nil
     ) {
+        self.runSystemCommand = runSystemCommand
         self.quitApplication = quitApplication
         self.pasteboard = pasteboard
         self.applyLayout = applyLayout
@@ -37,6 +47,8 @@ public final class SystemActionPerformer: ActionPerforming {
             pasteboard.setString("1", forType: SystemClipboard.ownWriteType)
         case .windowLayout(let layout):
             applyLayout?(layout)
+        case .system(let command):
+            runSystemCommand?(command)
         case .openSettings:
             openSettings?()
         case .configureHotKey(let id):

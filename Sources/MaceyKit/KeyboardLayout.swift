@@ -6,6 +6,14 @@ import Foundation
 public enum KeyboardLayout {
     /// The unmodified character a key types; nil when the layout can't be read or the key types nothing.
     public static func character(for keyCode: UInt32) -> String? {
+        character(for: keyCode, modifiers: 0)
+    }
+
+    static func commandCharacter(for keyCode: UInt32) -> String? {
+        character(for: keyCode, modifiers: UInt32(cmdKey) >> 8)
+    }
+
+    private static func character(for keyCode: UInt32, modifiers: UInt32) -> String? {
         guard let code = UInt16(exactly: keyCode),
               let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
@@ -20,7 +28,7 @@ public enum KeyboardLayout {
                 layout,
                 code,
                 UInt16(kUCKeyActionDisplay),
-                0,
+                modifiers,
                 UInt32(LMGetKbdType()),
                 OptionBits(kUCKeyTranslateNoDeadKeysMask),
                 &deadKeys,

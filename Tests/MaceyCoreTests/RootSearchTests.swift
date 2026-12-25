@@ -49,6 +49,50 @@ struct RootSearchTests {
         #expect(search().content(for: " 2+2 ", files: files, now: now) == .calculator(expression: "2+2", result: "4"))
     }
 
+    @Test func completeCalculationsEclipseFiles() {
+        let search = search()
+        for (expression, result) in [
+            ("15% of 240", "36"), ("sqrt(81)", "9"), ("8 km in miles", "4.97097 mi"),
+            ("now in UTC", "2027-01-15 08:00 UTC"),
+        ] {
+            let query = "  " + expression + " "
+            #expect(search.content(for: query, files: files, now: now) == .calculator(expression: expression, result: result))
+            #expect(!search.shouldSearchFiles(for: query, now: now))
+            #expect(!search.shouldSearchFiles(for: query))
+        }
+        for query in ["15% of", "sqrt(81", "8 km in", "now in PST", "2^"] {
+            #expect(search.shouldSearchFiles(for: query, now: now))
+            let results = sections(search.content(for: query, files: files, now: now))
+            #expect(results.flatMap(\.results).contains { $0.kind == .file })
+        }
+    }
+
+    @Test func templateAndExplicitDestinationsTakePriority() {
+        let link = Quicklink(name: "Search", destination: "https://example.org/?q={query}", alias: "now")
+        let preferences = LauncherPreferences(quicklinks: [link])
+        let search = RootSearch(apps: apps, commands: CommandCatalog.all, usage: UsageHistory(), preferences: preferences)
+        let rows = sections(search.content(for: "now in UTC", files: files, now: now))
+        #expect(rows.flatMap(\.results).map(\.id) == [link.resultID])
+        #expect(!search.shouldSearchFiles(for: "now in UTC", now: now))
+        let path = sections(search.content(for: "/tmp/8 km in miles", files: files, now: now))
+        #expect(path.first?.title == "Path")
+        let web = sections(search.content(for: "https://example.org/2%5E3", files: files, now: now))
+        #expect(web.flatMap(\.results).map(\.id) == ["direct-url"])
+    }
+
+    @Test func systemCommandsSupportFavoritesAndAliases() {
+        let id = "macey.system.lock-screen"
+        let preferences = LauncherPreferences(aliasOverrides: [id: "lock"], favorites: [id], fallbackOrder: [id])
+        let search = RootSearch(apps: apps, commands: CommandCatalog.all, usage: UsageHistory(), preferences: preferences)
+        for query in ["", "LOCK"] {
+            let rows = sections(search.content(for: query, files: [], now: now))
+            #expect(rows.first?.results.first?.id == id)
+            #expect(rows.first?.results.first?.actions.first?.effect == .system(.lockScreen))
+        }
+        let fallback = sections(search.content(for: "zzqx", files: [], now: now))
+        #expect(!fallback.flatMap(\.results).contains { $0.id == id })
+    }
+
     @Test func aliasMatchComesFirst() {
         let result = sections(search().content(for: "F", files: [], now: now))
         #expect(result.first?.title == "Results")

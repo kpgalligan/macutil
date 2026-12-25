@@ -78,6 +78,42 @@ struct RootScreenModelTests {
         #expect(model.selectedResult?.actions.first?.title == "Copy Answer")
     }
 
+    @Test func clockIsSharedAcrossSearchAndDelayedFiles() async throws {
+        let midnight = try #require(ISO8601DateFormatter().date(from: "2025-03-09T05:00:00Z"))
+        var reads = 0
+        let model = RootScreenModel(
+            indexer: .init(roots: [fixture.appsRoot]), catalog: CommandCatalog.phase1,
+            files: StubFiles(entries: files), usage: UsageStore(fileURL: fixture.usageURL),
+            now: {
+                reads += 1
+                if reads <= 2 { return midnight.addingTimeInterval(-1) }
+                return reads == 3 ? midnight : midnight.addingTimeInterval(86400)
+            }
+        )
+        #expect(reads == 1)
+        model.query = "02:30 ET in UTC"
+        #expect(reads == 2)
+        #expect(model.selectedResult?.title == "2025-03-08 07:30 UTC")
+        #expect(model.fileLookup == nil)
+        await model.refreshApps()
+        #expect(reads == 2)
+        model.preferencesDidChange()
+        #expect(reads == 3)
+        #expect(model.selectedResult?.id != SearchResult.calculatorID)
+        let lookup = try #require(model.fileLookup)
+        await lookup.value
+        #expect(reads == 3)
+        #expect(model.flatResults.contains { $0.kind == .file })
+        model.query = "zzqx"
+        let stale = try #require(model.fileLookup)
+        model.query = "02:30 ET in UTC"
+        #expect(reads == 5)
+        #expect(stale.isCancelled)
+        await stale.value
+        #expect(model.fileLookup == nil)
+        #expect(model.selectedResult?.title == "2025-03-10 06:30 UTC")
+    }
+
     @Test func emptyQueryShowsSuggestionsAndCommands() async {
         let model = makeModel()
         await model.refreshApps()

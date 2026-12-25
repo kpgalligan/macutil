@@ -28,6 +28,12 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
     public static let windowManagement = ScreenID(rawValue: "macey.window-management")
 }
 
+public enum SystemCommand: String, CaseIterable, Hashable, Sendable {
+    case lockScreen = "lock-screen"
+    case sleepDisplays = "sleep-displays"
+    case sleepMac = "sleep-mac"
+}
+
 public enum ActionEffect: Hashable, Sendable {
     case enterQuery(String)
     case previewFile(URL)
@@ -42,6 +48,7 @@ public enum ActionEffect: Hashable, Sendable {
     case dismissingCommand(String)
     /// Performed by `ActionPerforming`; records usage and dismisses.
     case windowLayout(WindowLayout)
+    case system(SystemCommand)
     /// Performed by `ActionPerforming`; records usage and dismisses.
     case openSettings
     /// A command id. Performed by `ActionPerforming`; dismisses and records no usage.

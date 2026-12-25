@@ -31,6 +31,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let windowManager = WindowManager(access: SystemWindowAccess(), permission: permission)
         let hotKeys = HotKeySettings(character: KeyboardLayout.character(for:))
         hotKeySettings = hotKeys
+        let systemCommands = SystemCommandRunner(
+            permission: permission,
+            commandCharacter: KeyboardLayout.commandCharacter(for:),
+            isBound: { [weak hotKeys] key in hotKeys?.action(holding: key) != nil },
+            canPost: { CGPreflightPostEventAccess() },
+            post: { $0.post(tap: .cghidEventTap) },
+            runProcess: SystemCommandRunner.runProcess,
+            report: Self.reportSystemFailure
+        )
         let performer = SystemActionPerformer(
             applyLayout: { layout in
                 windowManager.perform(layout, on: frontApps.current)
@@ -44,6 +53,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             quitApplication: { url in
                 Self.runningApplication(at: url)?.terminate()
+            },
+            runSystemCommand: { command in
+                Task { @MainActor in await systemCommands.perform(command) }
             }
         )
         let paster = SystemPaster()
@@ -166,6 +178,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 panelController?.toggle(screen: screen)
             case .windowLayout(let layout):
                 windowManager.perform(layout, on: frontApps.current)
+            case .system(let command):
+                performer.perform(.system(command))
             case .settings:
                 self?.settingsWindow?.show()
             case .webSearch:
@@ -178,6 +192,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Task { await root.refreshApps() }
+    }
+
+    private static func reportSystemFailure(_ command: SystemCommand, _ failure: SystemCommandRunner.Failure) -> Bool {
+        let alert = NSAlert()
+        let title = CommandCatalog.systemCommands.first { $0.target == .system(command) }?.title
+        alert.messageText = "Couldn’t run \(title ?? "system command")"
+        switch failure {
+        case .permission:
+            alert.informativeText = "Enable Cut and Run in System Settings under Privacy & Security → Accessibility, then try Lock Screen again."
+            alert.addButton(withTitle: "Request Access")
+            alert.addButton(withTitle: "Cancel")
+        case .shortcutUnavailable:
+            alert.informativeText = "Control-Command-Q is unavailable. Check your keyboard layout and Cut and Run hotkeys."
+        case .postingUnavailable:
+            alert.informativeText = "Cut and Run couldn’t send the Control-Command-Q shortcut."
+        case .sleepFailed:
+            alert.informativeText = "macOS couldn’t complete the sleep request."
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        return failure == .permission && response == .alertFirstButtonReturn
     }
 
     private static func runningApplication(at url: URL) -> NSRunningApplication? {

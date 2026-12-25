@@ -171,6 +171,36 @@ struct LauncherModelTests {
         #expect(dismissals == 1)
     }
 
+    @Test(arguments: [("2^40 - 1", "1099511627775"), ("15% of 240", "36"), ("8 km in miles", "4.97097 mi")])
+    func copiesDisplayedAnswer(expression: String, answer: String) {
+        model.query = "  " + expression + " "
+        #expect(model.top.selectedResult?.title == answer)
+        #expect(model.top.selectedResult?.subtitle == expression)
+        #expect(root.fileLookup == nil)
+        model.performPrimary()
+        #expect(performer.effects == [.copyText(answer)])
+        #expect(usage.history.records.isEmpty)
+        #expect(dismissals == 1)
+    }
+
+    @Test func systemCommandConfigurationAndExecution() throws {
+        let root = RootScreenModel(indexer: .init(roots: []), catalog: CommandCatalog.all,
+                                   files: StubFiles(), usage: usage)
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { _, _ in nil }
+        launcher.onDismiss = model.onDismiss
+        launcher.query = "Lock Screen"
+        let row = try #require(root.selectedResult)
+        #expect(performer.effects.isEmpty)
+        launcher.perform(try #require(row.actions.last), on: row)
+        #expect(performer.effects == [.configureHotKey("macey.system.lock-screen")])
+        #expect(usage.history.records.isEmpty)
+        #expect(dismissals == 1)
+        launcher.performPrimary()
+        #expect(performer.effects == [.configureHotKey(row.id), .system(.lockScreen)])
+        #expect(usage.history.records[row.id]?.count == 1)
+        #expect(dismissals == 2)
+    }
+
     @Test func pushScreenFromFallbackCarriesQuery() {
         model.query = "zzqx"
         model.performPrimary()

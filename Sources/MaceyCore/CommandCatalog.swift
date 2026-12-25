@@ -4,6 +4,7 @@ public enum CommandTarget: Hashable, Sendable {
     case screen(ScreenID)
     case webSearch
     case windowLayout(WindowLayout)
+    case system(SystemCommand)
     case settings
 }
 
@@ -56,6 +57,8 @@ public struct CommandDescriptor: Hashable, Sendable, Identifiable {
             return .open(URL(string: "https://www.google.com/search?q=\(encoded)")!)
         case .windowLayout(let layout):
             return .windowLayout(layout)
+        case .system(let command):
+            return .system(command)
         case .settings:
             return .openSettings
         }
@@ -141,8 +144,40 @@ public enum CommandCatalog {
         )
     }
 
+    public static let systemCommands: [CommandDescriptor] = SystemCommand.allCases.map { command in
+        let title: String
+        let description: String
+        let symbol: String
+        switch command {
+        case .lockScreen:
+            title = "Lock Screen"
+            description = "Use the standard Control-Command-Q shortcut"
+            symbol = "lock.fill"
+        case .sleepDisplays:
+            title = "Sleep Displays"
+            description = "Put displays to sleep"
+            symbol = "display"
+        case .sleepMac:
+            title = "Sleep Mac"
+            description = "Put this Mac to sleep"
+            symbol = "moon.fill"
+        }
+        return CommandDescriptor(
+            id: "macey.system.\(command.rawValue)",
+            title: title,
+            subtitle: "System · \(description)",
+            alias: nil,
+            symbol: symbol,
+            tintHex: "#5b6472",
+            target: .system(command),
+            listedInRoot: true,
+            usableAsFallback: false,
+            listedWhenEmpty: false
+        )
+    }
+
     public static let all: [CommandDescriptor] = [clipboardHistory, snippets, askAI, windowManagement]
-        + windowLayouts + phase1 + [settings]
+        + windowLayouts + phase1 + [settings] + systemCommands
 
     public static let phase1: [CommandDescriptor] = [
         CommandDescriptor(

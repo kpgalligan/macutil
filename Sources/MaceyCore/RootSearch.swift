@@ -34,8 +34,7 @@ public struct RootSearch: Sendable {
         case ordinary(direct: SearchResult?)
     }
 
-    private func input(_ text: String) -> Input {
-        if let answer = Calculator.evaluate(text) { return .calculator(answer) }
+    private func input(_ text: String, now: Date) -> Input {
         if LauncherDestination.isPath(text) { return .path }
         if let url = LauncherDestination.webURL(text) {
             let row = SearchResult.web(url)
@@ -47,12 +46,17 @@ public struct RootSearch: Sendable {
            let result = SearchResult.quicklink(link, argument: String(parts[1])) {
             return .dedicated(result)
         }
+        if let answer = Calculator.evaluate(text, now: now) { return .calculator(answer) }
         return .ordinary(direct: nil)
     }
 
     public func shouldSearchFiles(for query: String) -> Bool {
+        shouldSearchFiles(for: query, now: Date())
+    }
+
+    public func shouldSearchFiles(for query: String, now: Date) -> Bool {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch input(text) {
+        switch input(text, now: now) {
         case .path: return true
         case .ordinary: return text.count >= 2
         default: return false
@@ -69,7 +73,7 @@ public struct RootSearch: Sendable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .sections(emptyQuerySections()) }
         var rows: [SearchResult] = []
-        switch input(trimmed) {
+        switch input(trimmed, now: now) {
         case .calculator(let answer):
             return .calculator(expression: trimmed, result: answer)
         case .dedicated(let result):
@@ -222,9 +226,10 @@ extension SearchResult {
 
     fileprivate static func command(_ command: CommandDescriptor, preferences: LauncherPreferences) -> SearchResult {
         let action: ResultAction
-        if case .windowLayout = command.target {
+        switch command.target {
+        case .windowLayout, .system:
             action = ResultAction(id: "run-command", title: "Run Command", effect: command.effect(query: ""))
-        } else {
+        default:
             action = ResultAction(id: "open-command", title: "Open Command", effect: command.effect(query: ""))
         }
         return SearchResult(
