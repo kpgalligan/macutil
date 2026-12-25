@@ -10,16 +10,17 @@ struct LauncherRootView: View {
         VStack(spacing: 0) {
             SearchBar(model: model)
             Rectangle().fill(Theme.divider).frame(height: 1)
-            screenBody
+            VStack(spacing: 0) { screenBody }
                 .frame(maxWidth: .infinity, alignment: .top)
                 .frame(minHeight: overlayMinimumHeight, alignment: .top)
+                .allowsHitTesting(!model.actionsVisible)
                 .overlay(alignment: .bottomTrailing) { actionsOverlay }
             Rectangle().fill(Theme.divider).frame(height: 1)
             FooterBar(
                 screenTitle: model.top.title,
                 primaryTitle: primaryTitle,
                 alternateTitle: alternateTitle,
-                shortcuts: model.top.selectedResult == nil ? [] : model.top.shortcuts
+                shortcuts: model.top.selectedResult == nil || model.actionsVisible || model.previewURL != nil ? [] : model.top.shortcuts
             )
         }
         .frame(width: Theme.panelWidth)
@@ -42,7 +43,9 @@ struct LauncherRootView: View {
 
     @ViewBuilder
     private var screenBody: some View {
-        if let root = model.top as? RootScreenModel {
+        if let url = model.previewURL {
+            FilePreviewView(url: url)
+        } else if let root = model.top as? RootScreenModel {
             switch root.content {
             case .calculator(let expression, let result):
                 CalculatorCard(expression: expression, result: result)
@@ -55,6 +58,7 @@ struct LauncherRootView: View {
                         }
                     }
             case .sections(let sections):
+                if sections.isEmpty { pathStatus(searching: root.fileLookup != nil) }
                 ResultList(
                     sections: sections,
                     selection: root.selection,
@@ -66,6 +70,7 @@ struct LauncherRootView: View {
                 )
             }
         } else if let fileScreen = model.top as? FileSearchScreenModel {
+            if fileScreen.results.isEmpty { pathStatus(searching: fileScreen.lookup != nil) }
             ResultList(
                 sections: fileScreen.results.isEmpty ? [] : [ResultSection(title: "Files", results: fileScreen.results)],
                 selection: fileScreen.selection,
@@ -89,9 +94,19 @@ struct LauncherRootView: View {
     }
 
     @ViewBuilder
+    private func pathStatus(searching: Bool) -> some View {
+        if LauncherDestination.isPath(model.query.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            Text(searching ? "Looking up path…" : "No file or folder at this path")
+                .foregroundStyle(Theme.secondaryText)
+                .padding()
+        }
+    }
+
+    @ViewBuilder
     private var actionsOverlay: some View {
         if model.actionsVisible, let result = model.top.selectedResult {
-            ActionsOverlay(result: result, selection: model.actionSelection) { action in
+            ActionsOverlay(result: result, actions: model.filteredActions, selection: model.actionSelection) { action in
+                guard model.actionsVisible else { return }
                 model.perform(action, on: result)
             }
             .padding(8)
@@ -99,18 +114,19 @@ struct LauncherRootView: View {
     }
 
     private var overlayMinimumHeight: CGFloat {
-        guard model.actionsVisible, let result = model.top.selectedResult else { return 0 }
-        return ActionsOverlay.height(actionCount: result.actions.count) + 16
+        guard model.actionsVisible, model.top.selectedResult != nil else { return 0 }
+        return ActionsOverlay.height(actionCount: model.filteredActions.count) + 16
     }
 
     private var primaryTitle: String? {
-        guard let result = model.top.selectedResult else { return nil }
+        guard model.previewURL == nil, let result = model.top.selectedResult else { return nil }
+        let actions = model.actionsVisible ? model.filteredActions : result.actions
         let index = model.actionsVisible ? model.actionSelection : 0
-        return result.actions.indices.contains(index) ? result.actions[index].title : nil
+        return actions.indices.contains(index) ? actions[index].title : nil
     }
 
     private var alternateTitle: String? {
-        guard model.top.selectedResult != nil else { return nil }
+        guard !model.actionsVisible, model.previewURL == nil, model.top.selectedResult != nil else { return nil }
         return model.top.alternateAction?.title
     }
 

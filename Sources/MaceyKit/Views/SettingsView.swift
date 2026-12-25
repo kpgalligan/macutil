@@ -13,6 +13,16 @@ struct SettingsView: View {
                 .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
                 .tabItem { Text("General") }
                 .tag(SettingsTab.general)
+            if let preferences = model.preferences {
+                LauncherSettingsView(store: preferences)
+                    .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
+                    .tabItem { Text("Launcher") }
+                    .tag(SettingsTab.launcher)
+                QuicklinksSettingsView(store: preferences)
+                    .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
+                    .tabItem { Text("Quicklinks") }
+                    .tag(SettingsTab.quicklinks)
+            }
             shortcuts
                 .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
                 .tabItem { Text("Shortcuts") }
@@ -77,6 +87,11 @@ struct SettingsView: View {
                         hotKeyRow(action)
                     }
                 }
+                Section("Applications") {
+                    ForEach(model.hotKeys.appActions) { action in
+                        hotKeyRow(action)
+                    }
+                }
             }
             .onChange(of: model.recording?.id, initial: true) { _, id in
                 guard let id else { return }
@@ -91,7 +106,13 @@ struct SettingsView: View {
     private func hotKeyRow(_ action: HotKeyAction) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(action.title)
+                VStack(alignment: .leading) {
+                    Text(action.title).lineLimit(1)
+                    if let url = action.appURL {
+                        Text(url.path).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
                 Spacer(minLength: 12)
                 if model.hotKeys.defaultHotKey(for: action) != nil, !model.hotKeys.isDefault(action) {
                     Button("Restore Default") { model.restoreDefault(action) }

@@ -8,14 +8,17 @@ public final class SystemActionPerformer: ActionPerforming {
     private let pasteboard: NSPasteboard
     private let applyLayout: (@MainActor (WindowLayout) -> Void)?
     private let openSettings: (@MainActor () -> Void)?
+    private let quitApplication: (@MainActor (URL) -> Void)?
     private let configureHotKey: (@MainActor (String) -> Void)?
 
     public init(
         pasteboard: NSPasteboard = .general,
         applyLayout: (@MainActor (WindowLayout) -> Void)? = nil,
         openSettings: (@MainActor () -> Void)? = nil,
-        configureHotKey: (@MainActor (String) -> Void)? = nil
+        configureHotKey: (@MainActor (String) -> Void)? = nil,
+        quitApplication: (@MainActor (URL) -> Void)? = nil
     ) {
+        self.quitApplication = quitApplication
         self.pasteboard = pasteboard
         self.applyLayout = applyLayout
         self.openSettings = openSettings
@@ -38,7 +41,9 @@ public final class SystemActionPerformer: ActionPerforming {
             openSettings?()
         case .configureHotKey(let id):
             configureHotKey?(id)
-        case .pushScreen, .screenCommand, .dismissingCommand:
+        case .quitApplication(let url):
+            quitApplication?(url)
+        case .pushScreen, .screenCommand, .dismissingCommand, .previewFile, .enterQuery:
             break
         }
     }
@@ -49,7 +54,15 @@ public final class SpotlightFileSearch: FileSearching {
     public init() {}
 
     public func search(name: String, limit: Int) async -> [FileEntry] {
-        await Self.runQuery(name: name, limit: limit)
+        guard limit > 0, !Task.isCancelled else { return [] }
+        if LauncherDestination.isPath(name) {
+            guard !name.contains("\0") else { return [] }
+            let path = (name as NSString).expandingTildeInPath
+            guard FileManager.default.fileExists(atPath: path) else { return [] }
+            let url = URL(fileURLWithPath: path)
+            return [FileEntry(name: url.lastPathComponent, url: url)]
+        }
+        return await Self.runQuery(name: name, limit: limit)
     }
 
     @MainActor

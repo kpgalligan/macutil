@@ -3,6 +3,8 @@ import Foundation
 public enum ResultKind: String, Sendable {
     case app = "App"
     case file = "File"
+    case quicklink = "Quicklink"
+    case url = "URL"
     case command = "Command"
 }
 
@@ -27,6 +29,9 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
 }
 
 public enum ActionEffect: Hashable, Sendable {
+    case enterQuery(String)
+    case previewFile(URL)
+    case quitApplication(URL)
     case open(URL)
     case revealInFinder(URL)
     case copyText(String)

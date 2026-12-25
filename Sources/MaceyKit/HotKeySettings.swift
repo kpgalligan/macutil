@@ -48,6 +48,8 @@ public final class HotKeySettings {
     @ObservationIgnored private var registrations: [HotKeyAction: Registration] = [:]
     @ObservationIgnored public var onFire: (@MainActor (HotKeyAction) -> Void)?
 
+    public private(set) var appActions: [HotKeyAction] = []
+    @ObservationIgnored public var onAppsChanged: (@MainActor () -> Void)?
     private var stored: [HotKeyAction: Stored] = [:]
     /// The keys in effect.
     private var hotKeys: [HotKeyAction: HotKey] = [:]
@@ -71,7 +73,32 @@ public final class HotKeySettings {
         for action in HotKeyAction.allCases {
             stored[action] = Self.storedValue(for: action, in: defaults)
         }
+        // Reserve custom app keys before the first scan, including apps on unmounted volumes.
+        let prefix = "hotkeys.app:"
+        for key in defaults.dictionaryRepresentation().keys.sorted() where key.hasPrefix(prefix + "/") {
+            let path = String(key.dropFirst(prefix.count))
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            let action = HotKeyAction.app(AppEntry(name: url.deletingPathExtension().lastPathComponent, url: url))
+            guard action.defaultsKey == key, case .custom(let key) = Self.storedValue(for: action, in: defaults)
+            else { continue }
+            stored[action] = .custom(key)
+        }
         resolve()
+    }
+
+    public func action(id: String) -> HotKeyAction? {
+        HotKeyAction.command(id: id) ?? appActions.first { $0.id == id }
+    }
+
+    public func updateApps(_ apps: [AppEntry]) {
+        let previous = Set(appActions)
+        appActions = apps.map(HotKeyAction.app)
+        for action in appActions where !previous.contains(action) {
+            stored[action] = Self.storedValue(for: action, in: defaults)
+        }
+        resolve()
+        refresh()
+        onAppsChanged?()
     }
 
     /// The key in effect; nil when there is none, it was removed, or another action holds it.
@@ -92,7 +119,7 @@ public final class HotKeySettings {
 
     /// The action `hotKey` is in effect for.
     public func action(holding hotKey: HotKey) -> HotKeyAction? {
-        HotKeyAction.allCases.first { hotKeys[$0] == hotKey }
+        hotKeys.first { $0.value == hotKey }?.key
     }
 
     /// Whether layouts with nothing stored use their default hotkey. Off by default.
@@ -123,8 +150,10 @@ public final class HotKeySettings {
     /// key and no live registration, unless suspended.
     public func refresh() {
         guard !storedSuspended else { return }
-        registrations = registrations.filter { hotKeys[$0.key] == $0.value.hotKey }
-        for action in HotKeyAction.allCases where registrations[action] == nil {
+        let live = HotKeyAction.allCases + appActions
+        let active = Set(live)
+        registrations = registrations.filter { active.contains($0.key) && hotKeys[$0.key] == $0.value.hotKey }
+        for action in live where registrations[action] == nil {
             if let hotKey = hotKeys[action] {
                 activate(hotKey, for: action)
             }
@@ -135,6 +164,7 @@ public final class HotKeySettings {
     /// that holds it, never from the launcher. Only `.assigned` changes what is stored.
     @discardableResult
     public func assign(_ hotKey: HotKey?, to action: HotKeyAction, replacing: Bool = false) -> HotKeyAssignment {
+        guard self.action(id: action.id) != nil else { return .refused }
         guard let hotKey else {
             registrations[action] = nil
             store(nil, for: action)
@@ -157,7 +187,7 @@ public final class HotKeySettings {
                 } else {
                     unavailable.remove(action)
                 }
-                if let holder {
+                if let holder, self.action(id: holder.id) != nil {
                     activate(hotKey, for: holder)
                 }
                 return .refused
@@ -181,7 +211,9 @@ public final class HotKeySettings {
     @discardableResult
     private func activate(_ hotKey: HotKey, for action: HotKeyAction) -> Bool {
         let token = register(WindowHotKeyBinding(hotKey)) { [weak self] in
-            self?.onFire?(action)
+            guard let self, self.registrations[action]?.hotKey == hotKey,
+                  let current = self.action(id: action.id) else { return }
+            self.onFire?(current)
         }
         guard let token else {
             registrations[action] = nil
@@ -218,7 +250,9 @@ public final class HotKeySettings {
             resolved[action] = hotKey
         }
 
-        let commands = HotKeyAction.allCases.filter { $0 != .launcher }
+        let active = Set(appActions)
+        let absent = stored.keys.filter { $0.appURL != nil && !active.contains($0) }.sorted { $0.id < $1.id }
+        let commands = HotKeyAction.allCases.filter { $0 != .launcher } + appActions + absent
         for action in [.launcher] + commands {
             if case .custom(let hotKey) = stored[action] {
                 give(hotKey, to: action)
@@ -230,7 +264,9 @@ public final class HotKeySettings {
             give(defaultHotKey(for: action), to: action)
         }
 
-        unavailable = unavailable.filter { resolved[$0] != nil && resolved[$0] == hotKeys[$0] }
+        unavailable = unavailable.filter {
+            ($0.appURL == nil || active.contains($0)) && resolved[$0] != nil && resolved[$0] == hotKeys[$0]
+        }
         hotKeys = resolved
     }
 

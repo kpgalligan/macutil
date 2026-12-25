@@ -844,3 +844,83 @@ struct SettingsModelTests {
         #expect(opened == 1)
     }
 }
+
+private let alphaApp = AppEntry(name: "Alpha", url: URL(fileURLWithPath: "/Applications/Alpha.app", isDirectory: true))
+private let betaApp = AppEntry(name: "Beta", url: URL(fileURLWithPath: "/Applications/Beta.app", isDirectory: true))
+
+extension HotKeySettingsTests {
+    @Test func appLifecycleAndRestoringReservedBinding() throws {
+        let alpha = HotKeyAction.app(alphaApp)
+        settings.updateApps([alphaApp])
+        #expect(settings.assign(launcherDefault, to: alpha, replacing: true) == .conflict(.launcher))
+        #expect(settings.assign(commandShiftV, to: alpha) == .assigned)
+        #expect(alpha.defaultsKey == "hotkeys.app:/Applications/Alpha.app")
+        let count = registrar.bindings.count
+        settings.updateApps([alphaApp])
+        #expect(registrar.bindings.count == count)
+        let stale = try #require(registrar.handlers[binding(commandShiftV)])
+        var fired: [HotKeyAction] = []
+        settings.onFire = { fired.append($0) }
+        stale()
+        settings.updateApps([])
+        stale()
+        #expect(fired == [alpha])
+        #expect(registrar.liveCount == 2)
+        #expect(settings.action(id: alpha.id) == nil)
+        #expect(settings.assign(nil, to: alpha) == .refused)
+        let second = FakeRegistrar()
+        let restarted = Self.make(second, defaults)
+        #expect(restarted.action(holding: commandShiftV)?.title == "Alpha")
+        restarted.refresh()
+        #expect(second.liveCount == 2)
+        restarted.isSuspended = true
+        restarted.updateApps([alphaApp])
+        #expect(second.liveCount == 0)
+        restarted.isSuspended = false
+        #expect(second.liveCount == 3)
+        restarted.onFire = { fired.append($0) }
+        second.handlers[binding(commandShiftV)]?()
+        #expect(fired == [alpha, alpha])
+    }
+
+    @Test func replacingAnAbsentAppRequiresSuccessfulRegistration() {
+        let alpha = HotKeyAction.app(alphaApp)
+        let beta = HotKeyAction.app(betaApp)
+        settings.updateApps([alphaApp])
+        settings.assign(commandShiftV, to: alpha)
+        settings.updateApps([])
+        let second = FakeRegistrar()
+        let restarted = Self.make(second, defaults)
+        restarted.updateApps([betaApp])
+        #expect(restarted.assign(commandShiftV, to: beta) == .conflict(alpha))
+        second.refused = [binding(commandShiftV)]
+        #expect(restarted.assign(commandShiftV, to: beta, replacing: true) == .refused)
+        #expect(second.liveCount == 2)
+        #expect(restarted.action(holding: commandShiftV) == alpha)
+        #expect(defaults.dictionary(forKey: alpha.defaultsKey) != nil)
+        second.refused = []
+        #expect(restarted.assign(commandShiftV, to: beta, replacing: true) == .assigned)
+        #expect(defaults.dictionary(forKey: alpha.defaultsKey) == nil)
+        restarted.updateApps([alphaApp, betaApp])
+        #expect(restarted.hotKey(for: alpha) == nil)
+        #expect(restarted.hotKey(for: beta) == commandShiftV)
+        var fired: [HotKeyAction] = []
+        restarted.onFire = { fired.append($0) }
+        second.handlers[binding(commandShiftV)]?()
+        #expect(fired == [beta])
+        #expect(second.liveCount == 3)
+    }
+}
+
+extension SettingsModelTests {
+    @Test func appRecordingEndsOnTabChangeOrRemoval() {
+        hotKeys.updateApps([alphaApp])
+        model.configure(.app(alphaApp))
+        #expect(model.tab == .shortcuts && hotKeys.isSuspended)
+        model.tab = .launcher
+        #expect(model.recording == nil && !hotKeys.isSuspended)
+        model.configure(.app(alphaApp))
+        hotKeys.updateApps([])
+        #expect(model.recording == nil && !hotKeys.isSuspended)
+    }
+}

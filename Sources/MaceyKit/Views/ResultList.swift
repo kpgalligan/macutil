@@ -31,6 +31,7 @@ struct ResultList: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(indexedSections.enumerated()), id: \.offset) { _, entry in
                             SectionHeader(title: entry.section.title)
+                                .id(-1 - entry.start)
                             ForEach(Array(entry.section.results.enumerated()), id: \.element.id) { offset, result in
                                 let index = entry.start + offset
                                 ResultRow(result: result, selected: index == selection)
@@ -52,8 +53,8 @@ struct ResultList: View {
                 }
                 .scrollIndicators(.automatic)
                 .frame(height: height)
-                .onChange(of: selection) { _, newValue in
-                    proxy.scrollTo(newValue)
+                .onChange(of: selection, initial: true) { _, newValue in
+                    proxy.scrollTo(newValue == 0 ? -1 : newValue)
                 }
             }
         }

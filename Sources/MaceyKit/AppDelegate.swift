@@ -20,6 +20,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         AppSupport.migrateFromMacey()
         let usage = UsageStore()
+        let preferences = LauncherPreferencesStore()
         let files = SpotlightFileSearch()
         let keys = KeychainAPIKeyStore()
         let ai = SlaudeAIService()
@@ -38,8 +39,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.settingsWindow?.show()
             },
             configureHotKey: { [weak self] id in
-                guard let action = HotKeyAction.command(id: id) else { return }
+                guard let action = self?.hotKeySettings?.action(id: id) else { return }
                 self?.settingsWindow?.show(configuring: action)
+            },
+            quitApplication: { url in
+                Self.runningApplication(at: url)?.terminate()
             }
         )
         let paster = SystemPaster()
@@ -63,6 +67,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             permission: permission,
             keys: keys,
             systemShortcuts: SystemShortcutReader(),
+            preferences: preferences,
             openKeyboardSettings: {
                 NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
             }
@@ -73,13 +78,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             indexer: AppIndexer(),
             catalog: CommandCatalog.all,
             files: files,
-            usage: usage
+            usage: usage,
+            preferences: preferences
         )
+        preferences.onChange = { [weak root] in root?.preferencesDidChange() }
+        root.onAppsChanged = { [weak hotKeys] in hotKeys?.updateApps($0) }
         weak var weakModel: LauncherModel?
         let model = LauncherModel(
             root: root,
             performer: performer,
-            usage: usage
+            usage: usage,
+            canQuit: { Self.runningApplication(at: $0) != nil }
         ) { screen, query in
             switch screen {
             case .fileSearch:
@@ -136,6 +145,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         installStatusItem()
 
         hotKeys.onFire = { [weak self, weak panelController] action in
+            if let url = action.appURL {
+                guard self?.hotKeySettings?.action(id: action.id) != nil else { return }
+                performer.perform(.open(url))
+                return
+            }
             switch action.target {
             case nil:
                 panelController?.toggle()
@@ -155,6 +169,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Task { await root.refreshApps() }
+    }
+
+    private static func runningApplication(at url: URL) -> NSRunningApplication? {
+        let path = url.resolvingSymlinksInPath().path
+        return NSWorkspace.shared.runningApplications.first {
+            $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated
+                && $0.activationPolicy == .regular && $0.bundleURL?.resolvingSymlinksInPath().path == path
+        }
     }
 
     @objc private func showLauncher(_ sender: Any?) {

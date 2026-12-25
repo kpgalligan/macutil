@@ -112,10 +112,13 @@ public struct HotKeyAction: Hashable, Sendable, Identifiable, CaseIterable {
     /// "launcher", or the command's id.
     public let id: String
     public let title: String
-    /// nil for the launcher.
+    /// nil for the launcher and apps.
     public let target: CommandTarget?
 
-    private init(id: String, title: String, target: CommandTarget?) {
+    public let appURL: URL?
+
+    private init(id: String, title: String, target: CommandTarget?, appURL: URL? = nil) {
+        self.appURL = appURL
         self.id = id
         self.title = title
         self.target = target
@@ -123,6 +126,10 @@ public struct HotKeyAction: Hashable, Sendable, Identifiable, CaseIterable {
 
     public static let launcher = HotKeyAction(id: "launcher", title: "Show Cut and Run", target: nil)
     public static let clipboardHistory = command(CommandCatalog.clipboardHistory)
+
+    public static func app(_ entry: AppEntry) -> HotKeyAction {
+        HotKeyAction(id: "app:\(entry.url.path)", title: entry.name, target: nil, appURL: entry.url)
+    }
 
     public static func command(_ command: CommandDescriptor) -> HotKeyAction {
         HotKeyAction(id: command.id, title: command.title, target: command.target)

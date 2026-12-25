@@ -12,7 +12,7 @@ public final class FileSearchScreenModel: ScreenModel {
     public let placeholder = "Search files by name"
 
     @ObservationIgnored private let files: any FileSearching
-    @ObservationIgnored private var lookup: Task<Void, Never>?
+    private(set) var lookup: Task<Void, Never>?
     @ObservationIgnored private var lookupGeneration = 0
 
     private var storedQuery: String
@@ -49,13 +49,19 @@ public final class FileSearchScreenModel: ScreenModel {
         selection = index
     }
 
+    public func teardown() {
+        lookupGeneration += 1
+        lookup?.cancel()
+        lookup = nil
+    }
+
     private func scheduleLookup() {
         lookup?.cancel()
         lookup = nil
         lookupGeneration += 1
 
-        let trimmed = storedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { return }
+        let name = LauncherDestination.searchText(storedQuery)
+        guard name.count >= 2 || LauncherDestination.isPath(name) else { return }
 
         let generation = lookupGeneration
         let requested = storedQuery
@@ -63,7 +69,7 @@ public final class FileSearchScreenModel: ScreenModel {
         lookup = Task { [weak self] in
             try? await Task.sleep(for: RootScreenModel.debounce)
             guard !Task.isCancelled else { return }
-            let found = await files.search(name: trimmed, limit: Self.fileLimit)
+            let found = await files.search(name: name, limit: Self.fileLimit)
             guard let self, !Task.isCancelled, self.storedQuery == requested,
                   self.lookupGeneration == generation
             else { return }

@@ -66,7 +66,33 @@ public final class LauncherModel {
     /// Called at the start of every `prepareForShow(opening:)`.
     @ObservationIgnored public var onShow: (@MainActor () -> Void)?
 
-    private var overlayVisible = false
+    @ObservationIgnored private let canQuit: @MainActor (URL) -> Bool
+    private var menuResult: SearchResult?
+    @ObservationIgnored private var observingMenuSelection = false
+    private var menuActions: [ResultAction] = []
+    public var actionQuery = "" {
+        didSet { actionSelection = 0 }
+    }
+    private var preview: (url: URL, result: SearchResult)?
+    public var previewURL: URL? {
+        guard let preview, preview.result == top.selectedResult else { return nil }
+        return preview.url
+    }
+
+    public var filteredActions: [ResultAction] {
+        guard actionsVisible else { return [] }
+        if actionQuery.isEmpty { return menuActions }
+        return menuActions.filter { $0.title.localizedCaseInsensitiveContains(actionQuery) }
+    }
+
+    public var inputText: String {
+        get { actionsVisible ? actionQuery : query }
+        set {
+            if actionsVisible { actionQuery = newValue }
+            else { query = newValue }
+        }
+    }
+
     /// The id of each screen above the root, in `stack` order.
     private var pushedIDs: [ScreenID] = []
 
@@ -74,11 +100,13 @@ public final class LauncherModel {
         root: RootScreenModel,
         performer: any ActionPerforming,
         usage: UsageStore,
+        canQuit: @escaping @MainActor (URL) -> Bool = { _ in false },
         makeScreen: @escaping @MainActor (ScreenID, String) -> (any ScreenModel)?
     ) {
         self.root = root
         self.performer = performer
         self.usage = usage
+        self.canQuit = canQuit
         self.makeScreen = makeScreen
         self.stack = [root]
     }
@@ -95,10 +123,38 @@ public final class LauncherModel {
     /// Whether the Cmd K action list is shown. Every change resets `actionSelection`;
     /// it cannot become true while the top screen has no selected result.
     public var actionsVisible: Bool {
-        get { overlayVisible }
+        get { menuResult != nil && menuResult == top.selectedResult }
         set {
-            actionSelection = 0
-            overlayVisible = newValue && top.selectedResult != nil
+            actionQuery = ""
+            menuResult = newValue ? top.selectedResult : nil
+            menuActions = menuResult?.actions ?? []
+            guard let result = menuResult else { return }
+            preview = nil
+            if top === root { root.select(root.selection) }
+            observeMenuSelection()
+            if result.kind == .app, case .open(let url) = result.actions.first?.effect, canQuit(url) {
+                menuActions.append(ResultAction(id: "quit", title: "Quit", effect: .quitApplication(url)))
+            }
+        }
+    }
+
+    /// Selection and actions can change asynchronously, for example when a stream finishes.
+    private func observeMenuSelection() {
+        guard !observingMenuSelection else { return }
+        observingMenuSelection = true
+        withObservationTracking {
+            _ = top.selectedResult
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.observingMenuSelection = false
+                guard self.menuResult != nil else { return }
+                if self.actionsVisible {
+                    self.observeMenuSelection()
+                } else {
+                    self.actionsVisible = false
+                }
+            }
         }
     }
 
@@ -108,13 +164,15 @@ public final class LauncherModel {
         set {
             guard newValue != top.query else { return }
             actionsVisible = false
+            preview = nil
             top.query = newValue
         }
     }
 
     public func moveSelection(by delta: Int) {
-        if actionsVisible, let result = top.selectedResult {
-            let last = max(result.actions.count - 1, 0)
+        preview = nil
+        if actionsVisible {
+            let last = max(filteredActions.count - 1, 0)
             actionSelection = min(max(actionSelection + delta, 0), last)
         } else {
             top.moveSelection(by: delta)
@@ -122,15 +180,32 @@ public final class LauncherModel {
     }
 
     public func performPrimary() {
-        guard let result = top.selectedResult else { return }
-        let index = actionsVisible ? actionSelection : 0
-        guard result.actions.indices.contains(index) else { return }
-        perform(result.actions[index], on: result)
+        guard previewURL == nil, let result = top.selectedResult else { return }
+        let actions = menuResult != nil ? filteredActions : result.actions
+        let index = menuResult != nil ? actionSelection : 0
+        guard actions.indices.contains(index) else { return }
+        perform(actions[index], on: result)
     }
 
     public func perform(_ action: ResultAction, on result: SearchResult) {
+        guard result == top.selectedResult else { return }
+        if menuResult != nil {
+            guard filteredActions.contains(action) else { return }
+        } else {
+            guard result.actions.contains(action) || top.alternateAction == action
+                || top.shortcuts.contains(where: { $0.action == action }) else { return }
+        }
         actionsVisible = false
+        preview = nil
         switch action.effect {
+        case .enterQuery(let terms):
+            query = terms
+        case .previewFile(let url):
+            preview = (url, result)
+        case .quitApplication(let url):
+            guard result.kind == .app, result == top.selectedResult, canQuit(url) else { return }
+            performer.perform(action.effect)
+            onDismiss?()
         case .pushScreen(let screen, let query):
             push(screen, query: query)
         case .screenCommand(let id):
@@ -143,7 +218,7 @@ public final class LauncherModel {
             onDismiss?()
         default:
             performer.perform(action.effect)
-            if result.id != SearchResult.calculatorID {
+            if result.id != SearchResult.calculatorID && result.kind != .url {
                 usage.record(id: result.id)
             }
             onDismiss?()
@@ -153,7 +228,7 @@ public final class LauncherModel {
     /// Cmd-letter: performs the top screen's shortcut for `key` on its selected result.
     @discardableResult
     public func performShortcut(_ key: String) -> Bool {
-        guard let result = top.selectedResult,
+        guard !actionsVisible, let result = top.selectedResult,
               let shortcut = top.shortcuts.first(where: { $0.key == key })
         else { return false }
         perform(shortcut.action, on: result)
@@ -162,6 +237,7 @@ public final class LauncherModel {
 
     /// Hides the action list and removes the top screen unless it is the root.
     public func pop() {
+        preview = nil
         actionsVisible = false
         guard stack.count > 1 else { return }
         let removed = stack.removeLast()
@@ -170,7 +246,9 @@ public final class LauncherModel {
     }
 
     public func escape() {
-        if actionsVisible {
+        if previewURL != nil {
+            preview = nil
+        } else if actionsVisible {
             actionsVisible = false
         } else if stack.count > 1 {
             pop()
@@ -182,6 +260,7 @@ public final class LauncherModel {
     }
 
     public func push(_ screen: ScreenID, query: String) {
+        preview = nil
         actionsVisible = false
         if let model = makeScreen(screen, query) {
             stack.append(model)
@@ -191,28 +270,31 @@ public final class LauncherModel {
 
     /// Tab: on the root, asks AI with the root query; elsewhere the top screen handles it.
     public func handleTab() {
+        guard menuResult == nil else { return }
+        preview = nil
         if stack.count == 1 {
             let question = root.query.trimmingCharacters(in: .whitespacesAndNewlines)
             push(.askAI, query: question)
         } else {
-            actionsVisible = false
             top.perform(command: ScreenCommand.tab)
         }
     }
 
     /// Cmd Return: performs the top screen's alternate action on its selected result.
     public func performAlternate() {
-        guard let result = top.selectedResult, let action = top.alternateAction else { return }
+        guard !actionsVisible, let result = top.selectedResult, let action = top.alternateAction else { return }
         perform(action, on: result)
     }
 
     public func panelDidHide() {
+        preview = nil
         actionsVisible = false
         popToRoot()
     }
 
     /// Resets to an empty root, then pushes `screen` when given.
     public func prepareForShow(opening screen: ScreenID? = nil) {
+        preview = nil
         onShow?()
         popToRoot()
         root.query = ""

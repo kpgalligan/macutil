@@ -46,7 +46,7 @@ struct SnippetEditorView: View {
             SnippetBodyEditor(
                 model: model,
                 text: editor.body,
-                wantsFocus: editor.focus == .body,
+                wantsFocus: !model.actionsVisible && editor.focus == .body,
                 onChange: { editor.body = $0 }
             )
             .padding(.vertical, Theme.snippetBoxPaddingVertical)
@@ -87,7 +87,7 @@ struct SnippetEditorView: View {
                 text: text,
                 placeholder: placeholder,
                 fontSize: Theme.snippetDetailFontSize,
-                wantsFocus: editor.focus == focus,
+                wantsFocus: !model.actionsVisible && editor.focus == focus,
                 onChange: onChange,
                 onSubmit: { model.performPrimary() }
             )
@@ -141,7 +141,7 @@ struct SnippetBodyEditor: NSViewRepresentable {
         }
         context.coordinator.wantsFocus = wantsFocus
         if wantsFocus {
-            focus(scrollView)
+            if let editor = scrollView.documentView { model.focusAuxiliaryEditor(editor) }
         }
         return scrollView
     }
@@ -153,16 +153,9 @@ struct SnippetBodyEditor: NSViewRepresentable {
             textView.string = text
         }
         if wantsFocus, !context.coordinator.wantsFocus {
-            focus(scrollView)
+            if let editor = scrollView.documentView { model.focusAuxiliaryEditor(editor) }
         }
         context.coordinator.wantsFocus = wantsFocus
-    }
-
-    private func focus(_ scrollView: NSScrollView) {
-        DispatchQueue.main.async { [weak scrollView] in
-            guard let textView = scrollView?.documentView as? NSTextView else { return }
-            textView.window?.makeFirstResponder(textView)
-        }
     }
 
     @MainActor

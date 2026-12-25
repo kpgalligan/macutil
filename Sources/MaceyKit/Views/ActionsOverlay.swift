@@ -9,11 +9,12 @@ struct ActionsOverlay: View {
     static let rowHeight: CGFloat = 32
 
     let result: SearchResult
+    let actions: [ResultAction]
     let selection: Int
     let onPerform: (ResultAction) -> Void
 
     static func height(actionCount: Int) -> CGFloat {
-        padding * 2 + headerHeight + CGFloat(actionCount) * rowHeight
+        padding * 2 + headerHeight + CGFloat(max(1, actionCount)) * rowHeight
     }
 
     var body: some View {
@@ -25,7 +26,13 @@ struct ActionsOverlay: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: Self.headerHeight)
-            ForEach(Array(result.actions.enumerated()), id: \.element.id) { index, action in
+            if actions.isEmpty {
+                Text("No matching actions")
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.horizontal, 10)
+                    .frame(height: Self.rowHeight)
+            }
+            ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
                 Text(action.title)
                     .font(.system(size: Theme.rowTitleFontSize, weight: .medium))
                     .foregroundStyle(Theme.primaryText)

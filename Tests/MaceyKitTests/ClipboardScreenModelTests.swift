@@ -241,7 +241,11 @@ struct ClipboardScreenModelTests {
         let screen = try open()
         var seen: [ClipFilter] = []
         for _ in 0..<6 {
+            let previous = screen.filter
             model.actionsVisible = true
+            model.handleTab()
+            #expect(model.actionsVisible && screen.filter == previous)
+            model.escape()
             model.handleTab()
             #expect(!model.actionsVisible)
             seen.append(screen.filter)

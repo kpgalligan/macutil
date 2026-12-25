@@ -40,7 +40,7 @@ struct AskAIView: View {
                 text: keyDraft,
                 placeholder: "sk-ant-...",
                 secure: true,
-                wantsFocus: screen.focus == .apiKey,
+                wantsFocus: !model.actionsVisible && screen.focus == .apiKey,
                 onChange: { keyDraft = $0 },
                 onSubmit: {
                     screen.saveAPIKey(keyDraft)
@@ -214,7 +214,7 @@ struct AskAIView: View {
                 model: model,
                 text: screen.followUp,
                 placeholder: "Ask a follow-up",
-                wantsFocus: screen.focus == .followUp,
+                wantsFocus: !model.actionsVisible && screen.focus == .followUp,
                 onChange: { screen.followUp = $0 },
                 onSubmit: { screen.submitFollowUp() }
             )

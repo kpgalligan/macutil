@@ -14,36 +14,80 @@ public struct RootSearch: Sendable {
     public let commands: [CommandDescriptor]
     public let usage: UsageHistory
 
-    public init(apps: [AppEntry], commands: [CommandDescriptor], usage: UsageHistory) {
+    public let preferences: LauncherPreferences
+
+    public init(
+        apps: [AppEntry], commands: [CommandDescriptor], usage: UsageHistory,
+        preferences: LauncherPreferences = .init()
+    ) {
         self.apps = apps
         self.commands = commands
         self.usage = usage
+        self.preferences = preferences
+    }
+
+    /// Dotted filenames and bare domains can look identical. Keep local search for both.
+    private enum Input {
+        case calculator(String)
+        case path
+        case dedicated(SearchResult)
+        case ordinary(direct: SearchResult?)
+    }
+
+    private func input(_ text: String) -> Input {
+        if let answer = Calculator.evaluate(text) { return .calculator(answer) }
+        if LauncherDestination.isPath(text) { return .path }
+        if let url = LauncherDestination.webURL(text) {
+            let row = SearchResult.web(url)
+            return text.contains(where: { ":/?#".contains($0) }) ? .dedicated(row) : .ordinary(direct: row)
+        }
+        let parts = text.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        if parts.count == 2,
+           let link = preferences.quicklinks.first(where: { $0.isTemplate && $0.alias == parts[0].lowercased() }),
+           let result = SearchResult.quicklink(link, argument: String(parts[1])) {
+            return .dedicated(result)
+        }
+        return .ordinary(direct: nil)
+    }
+
+    public func shouldSearchFiles(for query: String) -> Bool {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch input(text) {
+        case .path: return true
+        case .ordinary: return text.count >= 2
+        default: return false
+        }
+    }
+
+    private var candidates: [SearchResult] {
+        commands.filter(\.listedInRoot).map { .command($0, preferences: preferences) }
+            + apps.map { .app($0, preferences: preferences) }
+            + preferences.quicklinks.compactMap { .quicklink($0, argument: nil) }
     }
 
     public func content(for query: String, files: [FileEntry], now: Date) -> RootContent {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return .sections(emptyQuerySections())
-        }
-        if let result = Calculator.evaluate(trimmed) {
-            return .calculator(expression: trimmed, result: result)
+        if trimmed.isEmpty { return .sections(emptyQuerySections()) }
+        var rows: [SearchResult] = []
+        switch input(trimmed) {
+        case .calculator(let answer):
+            return .calculator(expression: trimmed, result: answer)
+        case .dedicated(let result):
+            return .sections([ResultSection(title: "Results", results: [result])])
+        case .path:
+            guard let file = files.first else { return .sections([]) }
+            return .sections([ResultSection(title: "Path", results: [.file(file)])])
+        case .ordinary(let direct):
+            if let direct { rows.append(direct) }
         }
 
-        let listed = commands.filter(\.listedInRoot)
         let lowered = trimmed.lowercased()
         var aliasHits: [SearchResult] = []
         var scored: [(result: SearchResult, score: Int)] = []
-
-        for command in listed {
-            if let alias = command.alias, alias.lowercased() == lowered {
-                aliasHits.append(.command(command))
-            } else if let score = FuzzyMatcher.score(query: trimmed, candidate: command.title) {
-                scored.append((.command(command), score + usage.boost(for: command.id, now: now)))
-            }
-        }
-        for app in apps {
-            let result = SearchResult.app(app)
-            if let score = FuzzyMatcher.score(query: trimmed, candidate: app.name) {
+        for result in candidates {
+            if result.alias?.lowercased() == lowered {
+                aliasHits.append(result)
+            } else if let score = FuzzyMatcher.score(query: trimmed, candidate: result.title) {
                 scored.append((result, score + usage.boost(for: result.id, now: now)))
             }
         }
@@ -53,8 +97,8 @@ public struct RootSearch: Sendable {
         }
 
         let matched = aliasHits + scored.map(\.result)
-        var rows = matched
         var seen = Set(rows.map(\.id))
+        rows += matched.filter { seen.insert($0.id).inserted }
         for file in files {
             let result = SearchResult.file(file)
             if seen.insert(result.id).inserted {
@@ -67,7 +111,7 @@ public struct RootSearch: Sendable {
             sections.append(ResultSection(title: "Results", results: Array(rows.prefix(Self.resultLimit))))
         }
         if matched.isEmpty {
-            let fallbacks = commands.filter(\.usableAsFallback).map { SearchResult.fallback($0, query: trimmed) }
+            let fallbacks = preferences.fallbacks(in: commands).map { SearchResult.fallback($0, query: trimmed) }
             if !fallbacks.isEmpty {
                 sections.append(ResultSection(title: "Use \"\(trimmed)\" with", results: fallbacks))
             }
@@ -76,23 +120,27 @@ public struct RootSearch: Sendable {
     }
 
     private func emptyQuerySections() -> [ResultSection] {
-        let appsByID = Dictionary(apps.map { (SearchResult.app($0).id, $0) }, uniquingKeysWith: { first, _ in first })
-        var suggestions = usage.mostRecent(limit: usage.records.count)
-            .compactMap { appsByID[$0] }
-            .prefix(Self.suggestionLimit)
-            .map(SearchResult.app)
+        let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var pinned = Set<String>()
+        let favorites = preferences.favorites.compactMap { pinned.insert($0).inserted ? byID[$0] : nil }
+        let remaining = byID.filter { $0.value.kind == .app && !pinned.contains($0.key) }
+        var suggestions = Array(usage.mostRecent(limit: usage.records.count)
+            .compactMap { remaining[$0] }.prefix(Self.suggestionLimit))
         if suggestions.isEmpty {
-            suggestions = apps
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-                .prefix(Self.suggestionLimit)
-                .map(SearchResult.app)
+            suggestions = Array(remaining.values.sorted {
+                $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }.prefix(Self.suggestionLimit))
         }
 
         var sections: [ResultSection] = []
+        if !favorites.isEmpty {
+            sections.append(ResultSection(title: "Favorites", results: favorites))
+        }
         if !suggestions.isEmpty {
             sections.append(ResultSection(title: "Suggestions", results: suggestions))
         }
-        let listed = commands.filter { $0.listedInRoot && $0.listedWhenEmpty }.map(SearchResult.command)
+        let listed = commands.filter { $0.listedInRoot && $0.listedWhenEmpty && !pinned.contains($0.id) }
+            .compactMap { byID[$0.id] }
         if !listed.isEmpty {
             sections.append(ResultSection(title: "Commands", results: listed))
         }
@@ -104,17 +152,22 @@ extension SearchResult {
     public static let calculatorID = "calculator"
 
     public static func app(_ app: AppEntry) -> SearchResult {
+        .app(app, preferences: .init())
+    }
+
+    fileprivate static func app(_ app: AppEntry, preferences: LauncherPreferences) -> SearchResult {
         SearchResult(
             id: "app:\(app.url.path)",
             title: app.name,
             subtitle: "Application",
             kind: .app,
-            alias: nil,
+            alias: preferences.alias(for: HotKeyAction.app(app).id),
             icon: .fileIcon(app.url),
             actions: [
                 ResultAction(id: "open", title: "Open Application", effect: .open(app.url)),
-                ResultAction(id: "reveal", title: "Show in Finder", effect: .revealInFinder(app.url)),
+                ResultAction(id: "reveal", title: "Reveal in Finder", effect: .revealInFinder(app.url)),
                 ResultAction(id: "copy-path", title: "Copy Path", effect: .copyText(app.url.path)),
+                ResultAction(id: "set-hotkey", title: "Set Hotkey…", effect: .configureHotKey(HotKeyAction.app(app).id)),
             ]
         )
     }
@@ -130,13 +183,44 @@ extension SearchResult {
             icon: .fileIcon(file.url),
             actions: [
                 ResultAction(id: "open", title: "Open File", effect: .open(file.url)),
-                ResultAction(id: "reveal", title: "Show in Finder", effect: .revealInFinder(file.url)),
+                ResultAction(id: "reveal", title: "Reveal in Finder", effect: .revealInFinder(file.url)),
                 ResultAction(id: "copy-path", title: "Copy Path", effect: .copyText(file.url.path)),
+                ResultAction(id: "preview", title: "Preview", effect: .previewFile(file.url)),
             ]
         )
     }
 
+    fileprivate static func web(_ url: URL) -> SearchResult {
+        SearchResult(
+            id: "direct-url", title: url.absoluteString, subtitle: "Open URL", kind: .url, alias: nil,
+            icon: .symbol(name: "globe", tintHex: "#2f6fd0"),
+            actions: [
+                ResultAction(id: "open", title: "Open URL", effect: .open(url)),
+                ResultAction(id: "copy-url", title: "Copy URL", effect: .copyText(url.absoluteString)),
+            ]
+        )
+    }
+
+    fileprivate static func quicklink(_ link: Quicklink, argument: String?) -> SearchResult? {
+        guard let url = link.url(argument: argument ?? "example") else { return nil }
+        let target = url.isFileURL ? file(FileEntry(name: link.name, url: url)) : web(url)
+        let actions: [ResultAction]
+        if link.isTemplate, argument == nil, let alias = link.alias {
+            actions = [ResultAction(id: "enter", title: "Enter Search Terms", effect: .enterQuery(alias + " "))]
+        } else {
+            actions = target.actions
+        }
+        return SearchResult(
+            id: link.resultID, title: link.name, subtitle: argument == nil ? link.destination : url.absoluteString,
+            kind: .quicklink, alias: link.alias, icon: target.icon, actions: actions
+        )
+    }
+
     public static func command(_ command: CommandDescriptor) -> SearchResult {
+        .command(command, preferences: .init())
+    }
+
+    fileprivate static func command(_ command: CommandDescriptor, preferences: LauncherPreferences) -> SearchResult {
         let action: ResultAction
         if case .windowLayout = command.target {
             action = ResultAction(id: "run-command", title: "Run Command", effect: command.effect(query: ""))
@@ -148,7 +232,7 @@ extension SearchResult {
             title: command.title,
             subtitle: command.subtitle,
             kind: .command,
-            alias: command.alias,
+            alias: preferences.alias(for: command.id, default: command.alias),
             icon: .symbol(name: command.symbol, tintHex: command.tintHex),
             actions: [
                 action,

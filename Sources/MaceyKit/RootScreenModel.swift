@@ -15,6 +15,10 @@ public final class RootScreenModel: ScreenModel {
     @ObservationIgnored private let indexer: AppIndexer
     @ObservationIgnored private let catalog: [CommandDescriptor]
     @ObservationIgnored private let files: any FileSearching
+    @ObservationIgnored private let preferences: LauncherPreferencesStore?
+    @ObservationIgnored public var onAppsChanged: (@MainActor ([AppEntry]) -> Void)?
+    @ObservationIgnored private var scanGeneration = 0
+    @ObservationIgnored private var explicitlySelected = false
     @ObservationIgnored private let usage: UsageStore
     @ObservationIgnored private var apps: [AppEntry] = []
     @ObservationIgnored private var fileEntries: [FileEntry] = []
@@ -24,9 +28,13 @@ public final class RootScreenModel: ScreenModel {
     public private(set) var content: RootContent = .sections([])
     public private(set) var selection = 0
     /// The in-flight debounced file lookup for the current query, nil when there is none.
-    @ObservationIgnored public private(set) var fileLookup: Task<Void, Never>?
+    public private(set) var fileLookup: Task<Void, Never>?
 
-    public init(indexer: AppIndexer, catalog: [CommandDescriptor], files: any FileSearching, usage: UsageStore) {
+    public init(
+        indexer: AppIndexer, catalog: [CommandDescriptor], files: any FileSearching, usage: UsageStore,
+        preferences: LauncherPreferencesStore? = nil
+    ) {
+        self.preferences = preferences
         self.indexer = indexer
         self.catalog = catalog
         self.files = files
@@ -37,6 +45,7 @@ public final class RootScreenModel: ScreenModel {
     public var query: String {
         get { storedQuery }
         set {
+            explicitlySelected = false
             storedQuery = newValue
             fileEntries = []
             recompute()
@@ -63,31 +72,50 @@ public final class RootScreenModel: ScreenModel {
     public func moveSelection(by delta: Int) {
         let count = flatResults.count
         guard count > 0 else { return }
+        explicitlySelected = true
         selection = min(max(selection + delta, 0), count - 1)
     }
 
     public func select(_ index: Int) {
         guard flatResults.indices.contains(index) else { return }
+        explicitlySelected = true
         selection = index
     }
 
     /// Rescans applications off the main thread and recomputes content, keeping the selection by id.
     public func refreshApps() async {
+        scanGeneration += 1
+        let generation = scanGeneration
         let indexer = self.indexer
         let scanned = await Task.detached { indexer.scan() }.value
+        guard scanGeneration == generation, !Task.isCancelled else { return }
         apps = scanned
-        recomputeKeepingSelection()
+        preferences?.updateApps(scanned)
+        onAppsChanged?(scanned)
+        recomputeKeepingSelection(catalogChanged: true)
+    }
+
+    public func preferencesDidChange() {
+        if !search.shouldSearchFiles(for: storedQuery) { fileEntries = [] }
+        recomputeKeepingSelection(catalogChanged: true)
+        scheduleFileLookup()
+    }
+
+    private var search: RootSearch {
+        RootSearch(apps: apps, commands: catalog, usage: usage.history, preferences: preferences?.value ?? .init())
     }
 
     private func recompute() {
-        let search = RootSearch(apps: apps, commands: catalog, usage: usage.history)
         content = search.content(for: storedQuery, files: fileEntries, now: Date())
     }
 
-    private func recomputeKeepingSelection() {
+    private func recomputeKeepingSelection(catalogChanged: Bool = false) {
         let previousID = selectedResult?.id
         recompute()
-        if let previousID, let index = flatResults.firstIndex(where: { $0.id == previousID }) {
+        let trimmed = storedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if catalogChanged && !explicitlySelected && (trimmed.isEmpty || flatResults.first?.alias == trimmed) {
+            selection = 0
+        } else if let previousID, let index = flatResults.firstIndex(where: { $0.id == previousID }) {
             selection = index
         } else {
             selection = 0
@@ -99,8 +127,8 @@ public final class RootScreenModel: ScreenModel {
         fileLookup = nil
         lookupGeneration += 1
 
-        let trimmed = storedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2, Calculator.evaluate(trimmed) == nil else { return }
+        let name = LauncherDestination.searchText(storedQuery)
+        guard search.shouldSearchFiles(for: name) else { return }
 
         let generation = lookupGeneration
         let requested = storedQuery
@@ -108,7 +136,7 @@ public final class RootScreenModel: ScreenModel {
         fileLookup = Task { [weak self] in
             try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
-            let found = await files.search(name: trimmed, limit: Self.fileLimit)
+            let found = await files.search(name: name, limit: Self.fileLimit)
             guard let self, !Task.isCancelled, self.storedQuery == requested,
                   self.lookupGeneration == generation
             else { return }

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import MaceyCore
 @testable import MaceyKit
+import Observation
 import Testing
 
 final class StubFiles: FileSearching {
@@ -49,6 +50,8 @@ struct Fixture {
     }
 }
 
+// Avoid saturating the cooperative pool with simultaneous Launch Services calls during fixture scans.
+@Suite(.serialized)
 @MainActor
 struct LauncherModelTests {
     let fixture: Fixture
@@ -90,7 +93,7 @@ struct LauncherModelTests {
         await selectAlpha()
         let result = try #require(model.top.selectedResult)
         #expect(result.id == "app:\(fixture.appURL("Alpha").path)")
-        #expect(result.actions.count == 3)
+        #expect(result.actions.count == 4)
 
         model.actionsVisible = true
         #expect(model.actionsVisible)
@@ -110,7 +113,7 @@ struct LauncherModelTests {
         await selectAlpha()
         model.actionsVisible = true
         model.moveSelection(by: 10)
-        #expect(model.actionSelection == 2)
+        #expect(model.actionSelection == 3)
         model.moveSelection(by: -10)
         #expect(model.actionSelection == 0)
         model.moveSelection(by: 1)
@@ -246,7 +249,13 @@ struct LauncherModelTests {
     // MARK: Hotkeys
 
     @Test func configureHotKeyDismissesWithoutRecordingUsage() throws {
-        let result = SearchResult.command(CommandCatalog.askAI)
+        let root = RootScreenModel(indexer: .init(roots: []), catalog: CommandCatalog.all,
+                                   files: StubFiles(), usage: usage)
+        let model = LauncherModel(root: root, performer: performer, usage: usage) { _, _ in nil }
+        model.onDismiss = self.model.onDismiss
+        model.query = "ai"
+        let result = try #require(root.selectedResult)
+        #expect(result.id == CommandCatalog.askAI.id)
         model.perform(try #require(result.actions.last), on: result)
         #expect(performer.effects == [.configureHotKey("macey.ask-ai")])
         #expect(dismissals == 1)
@@ -260,5 +269,185 @@ struct LauncherModelTests {
         let performer = SystemActionPerformer(pasteboard: pasteboard, configureHotKey: { configured.append($0) })
         performer.perform(.configureHotKey("macey.ask-ai"))
         #expect(configured == ["macey.ask-ai"])
+    }
+}
+
+extension LauncherModelTests {
+    @Test func tabStaysInActionFilterOnRootAndPushedScreen() {
+        let store = SnippetStore(fileURL: fixture.base.appendingPathComponent("snippets.json"))
+        let editor = SnippetEditorModel(snippetID: nil, store: store) { _ in }
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { screen, _ in
+            screen == .snippetEditor ? editor : nil
+        }
+        let url = "https://example.com/private"
+        launcher.query = url
+        launcher.actionsVisible = true
+        launcher.inputText = "copy"
+        launcher.handleTab()
+        #expect(launcher.top === root && launcher.actionsVisible)
+        #expect(launcher.query == url && launcher.inputText == "copy")
+
+        launcher.push(.snippetEditor, query: "")
+        launcher.query = "Draft"
+        launcher.actionsVisible = true
+        launcher.inputText = "save"
+        launcher.handleTab()
+        #expect(launcher.top === editor && launcher.actionsVisible)
+        #expect(editor.focus == .name && editor.query == "Draft" && launcher.inputText == "save")
+    }
+
+    @Test func staleWebFallbackCannotOpenPreviousQuery() throws {
+        model.query = "zzqx"
+        root.select(1)
+        let old = try #require(root.selectedResult)
+        model.query = "zzqy"
+        root.select(1)
+        #expect(root.selectedResult?.id == old.id)
+        model.perform(old.actions[0], on: old)
+        #expect(performer.effects.isEmpty && dismissals == 0)
+        #expect(usage.history.records.isEmpty)
+    }
+
+    @MainActor @Observable
+    final class ChangingScreen: ScreenModel {
+        let title = "Test"
+        let placeholder = ""
+        var query = "Original"
+        var selectedResult: SearchResult? = .command(CommandCatalog.askAI)
+        func moveSelection(by delta: Int) {}
+    }
+
+    @Test func changedActionsAndMissingSelectionCloseFilter() async {
+        let screen = ChangingScreen()
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { _, _ in screen }
+        launcher.push(.askAI, query: screen.query)
+        for next in [SearchResult.fallback(CommandCatalog.askAI, query: "new"), nil] {
+            screen.selectedResult = .command(CommandCatalog.askAI)
+            launcher.actionsVisible = true
+            launcher.inputText = "e"
+            launcher.moveSelection(by: 1)
+            #expect(launcher.actionSelection == 1)
+            screen.selectedResult = next
+            #expect(!launcher.actionsVisible && launcher.inputText == screen.query)
+            launcher.performPrimary()
+            #expect(performer.effects.isEmpty)
+            await drainMainQueue()
+            #expect(launcher.actionQuery.isEmpty && launcher.actionSelection == 0)
+            #expect(launcher.filteredActions.isEmpty && launcher.top === screen)
+        }
+    }
+
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @Test func pendingEditorFocusYieldsToActionFilter() async {
+        let field = NSTextField()
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView?.addSubview(field)
+        model.query = "https://example.com"
+        model.focusAuxiliaryEditor(field)
+        model.actionsVisible = true
+        await drainMainQueue()
+        #expect(field.currentEditor() == nil)
+        model.escape()
+        model.focusAuxiliaryEditor(field)
+        await drainMainQueue()
+        #expect(field.currentEditor() != nil)
+    }
+
+    @Test func filterActionsAndRestoreInput() async {
+        await selectAlpha()
+        model.actionsVisible = true
+        model.inputText = "nothing"
+        model.performPrimary()
+        #expect(model.actionsVisible && model.filteredActions.isEmpty)
+        #expect(performer.effects.isEmpty)
+        model.escape()
+        #expect(model.inputText == "Alpha" && model.actionQuery.isEmpty)
+        model.actionsVisible = true
+        model.inputText = "ReVeAl"
+        #expect(model.filteredActions.map(\.title) == ["Reveal in Finder"])
+        #expect(model.query == "Alpha")
+        model.performPrimary()
+        #expect(performer.effects == [.revealInFinder(fixture.appURL("Alpha"))])
+        #expect(model.actionQuery.isEmpty)
+    }
+
+    @Test func staleMenuCannotActOnAnotherRow() async throws {
+        await root.refreshApps()
+        model.actionsVisible = true
+        let initial = try #require(root.selectedResult)
+        root.select(1)
+        model.perform(initial.actions[0], on: initial)
+        model.performPrimary()
+        #expect(performer.effects.isEmpty)
+    }
+
+    @Test func quitRequiresLiveAppAtOpenAndDispatch() async {
+        await selectAlpha()
+        let running = Counter()
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage,
+                                     canQuit: { _ in running.count == 1 }) { _, _ in nil }
+        launcher.actionsVisible = true
+        #expect(!launcher.filteredActions.contains { $0.id == "quit" })
+        running.count = 1
+        launcher.actionsVisible = true
+        launcher.inputText = "quit"
+        #expect(launcher.filteredActions.count == 1)
+        running.count = 0
+        launcher.performPrimary()
+        #expect(performer.effects.isEmpty)
+        running.count = 1
+        launcher.actionsVisible = true
+        launcher.inputText = "quit"
+        launcher.performPrimary()
+        #expect(performer.effects == [.quitApplication(fixture.appURL("Alpha"))])
+        #expect(usage.history.records.isEmpty)
+    }
+
+    @Test func previewReturnsToTwentiethFile() async throws {
+        let files = StubFiles(entries: (0..<25).map { index in
+            FileEntry(name: "file \(index)", url: fixture.base.appendingPathComponent("file \(index)"))
+        })
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { _, query in
+            FileSearchScreenModel(query: query, files: files)
+        }
+        launcher.push(.fileSearch, query: "file")
+        let screen = try #require(launcher.top as? FileSearchScreenModel)
+        await screen.lookup?.value
+        screen.select(19)
+        for _ in 0..<2 {
+            launcher.actionsVisible = true
+            launcher.inputText = "preview"
+            launcher.performPrimary()
+            #expect(launcher.previewURL == files.entries[19].url)
+            launcher.escape()
+            #expect(launcher.previewURL == nil && launcher.query == "file" && screen.selection == 19)
+        }
+        launcher.perform(try #require(screen.results[19].actions.last), on: screen.results[19])
+        launcher.panelDidHide()
+        #expect(launcher.previewURL == nil && launcher.top === root)
+        #expect(usage.history.records.isEmpty && performer.effects.isEmpty)
+    }
+
+    @Test func quicklinkUsesStableIDAndDirectURLsDoNotRecordUsage() throws {
+        let store = LauncherPreferencesStore(fileURL: fixture.base.appendingPathComponent("launcher.json"))
+        let link = Quicklink(name: "Documentation", destination: "https://example.com/?q={query}", alias: "docs")
+        try store.saveQuicklink(link)
+        let root = RootScreenModel(indexer: .init(roots: []), catalog: CommandCatalog.all, files: StubFiles(),
+                                   usage: usage, preferences: store)
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { _, _ in nil }
+        launcher.query = "Documentation"
+        launcher.performPrimary()
+        #expect(launcher.query == "docs " && performer.effects.isEmpty)
+        launcher.inputText += "A&B"
+        launcher.performPrimary()
+        #expect(performer.effects == [.open(URL(string: "https://example.com/?q=A%26B")!)])
+        launcher.query = "https://example.org/private"
+        launcher.performPrimary()
+        #expect(Array(usage.history.records.keys) == [link.resultID])
     }
 }

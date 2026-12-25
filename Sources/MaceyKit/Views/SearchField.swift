@@ -86,6 +86,7 @@ struct SearchTextField: NSViewRepresentable {
         context.coordinator.model = model
         if field.stringValue != text {
             field.stringValue = text
+            field.currentEditor()?.selectedRange = NSRange(location: text.utf16.count, length: 0)
         }
         if field.placeholderAttributedString?.string != placeholder {
             field.placeholderAttributedString = placeholderString(placeholder)
@@ -93,7 +94,7 @@ struct SearchTextField: NSViewRepresentable {
         field.wantsFocus = wantsFocus
         if wantsFocus, !context.coordinator.wantsFocus || screenDepth != context.coordinator.screenDepth {
             DispatchQueue.main.async { [weak field] in
-                guard let field, field.currentEditor() == nil else { return }
+                guard let field, field.wantsFocus, field.currentEditor() == nil else { return }
                 field.window?.makeFirstResponder(field)
             }
         }
@@ -127,7 +128,7 @@ struct SearchTextField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            model.query = field.stringValue
+            model.inputText = field.stringValue
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -191,14 +192,14 @@ struct SearchBar: View {
             }
             SearchTextField(
                 model: model,
-                text: model.query,
-                placeholder: model.top.placeholder,
+                text: model.inputText,
+                placeholder: model.actionsVisible ? "Search Actions" : model.top.placeholder,
                 wantsFocus: searchFieldWantsFocus,
                 screenDepth: model.stack.count
             )
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
-            if pushed {
+            if pushed || model.actionsVisible || model.previewURL != nil {
                 Text("Esc to go back")
                     .font(.system(size: Theme.chipFontSize))
                     .foregroundStyle(Theme.secondaryText)
@@ -221,6 +222,7 @@ struct SearchBar: View {
     }
 
     private var searchFieldWantsFocus: Bool {
+        if model.actionsVisible { return true }
         if let askScreen = model.top as? AskAIScreenModel {
             return askScreen.focus == .question
         }

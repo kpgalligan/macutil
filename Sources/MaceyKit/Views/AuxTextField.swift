@@ -40,7 +40,7 @@ struct AuxTextField: NSViewRepresentable {
         )
         context.coordinator.wantsFocus = wantsFocus
         if wantsFocus {
-            focus(field)
+            model.focusAuxiliaryEditor(field)
         }
         return field
     }
@@ -53,16 +53,9 @@ struct AuxTextField: NSViewRepresentable {
             field.stringValue = text
         }
         if wantsFocus, !context.coordinator.wantsFocus {
-            focus(field)
+            model.focusAuxiliaryEditor(field)
         }
         context.coordinator.wantsFocus = wantsFocus
-    }
-
-    private func focus(_ field: NSTextField) {
-        DispatchQueue.main.async { [weak field] in
-            guard let field else { return }
-            field.window?.makeFirstResponder(field)
-        }
     }
 
     @MainActor
@@ -103,6 +96,16 @@ struct AuxTextField: NSViewRepresentable {
                 return false
             }
             return true
+        }
+    }
+}
+
+extension LauncherModel {
+    /// A pending focus request can run after Cmd K has moved input to Search Actions.
+    func focusAuxiliaryEditor(_ editor: NSView) {
+        DispatchQueue.main.async { [weak self, weak editor] in
+            guard let self, !self.actionsVisible, let editor else { return }
+            editor.window?.makeFirstResponder(editor)
         }
     }
 }

@@ -61,11 +61,12 @@ struct RootSearchTests {
         let first = try #require(result.first?.results.first)
         #expect(first.id == "app:/Applications/Safari.app")
         #expect(first.kind == .app)
-        #expect(first.actions.map(\.title) == ["Open Application", "Show in Finder", "Copy Path"])
+        #expect(first.actions.map(\.title) == ["Open Application", "Reveal in Finder", "Copy Path", "Set Hotkey…"])
         #expect(first.actions.map(\.effect) == [
             .open(URL(fileURLWithPath: "/Applications/Safari.app")),
             .revealInFinder(URL(fileURLWithPath: "/Applications/Safari.app")),
             .copyText("/Applications/Safari.app"),
+            .configureHotKey("app:/Applications/Safari.app"),
         ])
     }
 
@@ -111,5 +112,49 @@ struct RootSearchTests {
         let search = RootSearch(apps: many, commands: CommandCatalog.phase1, usage: UsageHistory())
         let result = sections(search.content(for: "app", files: [], now: now))
         #expect(result[0].results.count == 50)
+    }
+}
+
+extension RootSearchTests {
+    @Test func favoritesAliasesAndFallbackOrder() {
+        let appID = SearchResult.app(apps[2]).id
+        let link = Quicklink(name: "Work", destination: "/tmp/My Projects", alias: "pj")
+        let settings = LauncherPreferences(
+            aliasOverrides: [appID: "te", "macey.file-search": ""],
+            favorites: [link.resultID, "missing", appID, appID, "macey.file-search"],
+            fallbackOrder: ["invalid", "macey.web-search", "macey.web-search"],
+            quicklinks: [link]
+        )
+        var usage = UsageHistory()
+        for _ in 0..<50 { usage.record(id: SearchResult.app(apps[4]).id, at: now) }
+        let search = RootSearch(apps: apps, commands: CommandCatalog.phase1, usage: usage, preferences: settings)
+        let empty = sections(search.content(for: "", files: [], now: now))
+        #expect(empty.map(\.title) == ["Favorites", "Suggestions"])
+        #expect(empty.first?.results.map(\.title) == ["Work", "Safari", "Search Files"])
+        #expect(empty.first?.results.last?.alias == nil)
+        #expect(empty.last?.results.contains { $0.id == appID } == false)
+        let exact = sections(search.content(for: "TE", files: files, now: now))
+        #expect(exact.first?.results.first?.id == appID)
+        let unmatched = sections(search.content(for: "zzqx", files: [], now: now))
+        #expect(unmatched.first?.results.map(\.id) == ["macey.web-search", "macey.file-search"])
+        let local = sections(search.content(for: "pj", files: [], now: now))
+        #expect(local.first?.results.first?.actions.map(\.title) == ["Open File", "Reveal in Finder", "Copy Path", "Preview"])
+        #expect(local.first?.results.first?.actions.last?.effect == .previewFile(URL(fileURLWithPath: "/tmp/My Projects")))
+    }
+
+    @Test func webAndLocalLookupPolicy() {
+        let search = search()
+        for query in ["https://example.com", "example.com/notes", "example.com:443", "example.com?q=test", "example.com#x"] {
+            #expect(!search.shouldSearchFiles(for: query))
+            let matches = sections(search.content(for: query, files: files, now: now))
+            #expect(matches.flatMap(\.results).map(\.id) == ["direct-url"])
+        }
+        #expect(search.shouldSearchFiles(for: "example.com"))
+        let domain = sections(search.content(for: "example.com", files: [], now: now))
+        #expect(domain.first?.results.first?.title == "https://example.com")
+        #expect(domain.last?.results.first?.id == "macey.file-search")
+        #expect(search.shouldSearchFiles(for: "~"))
+        #expect(search.shouldSearchFiles(for: "/"))
+        #expect(sections(search.content(for: "/tmp/missing", files: [], now: now)).isEmpty)
     }
 }

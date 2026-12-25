@@ -5,6 +5,8 @@ import Observation
 public enum SettingsTab: Hashable, Sendable {
     case general
     case shortcuts
+    case launcher
+    case quicklinks
 }
 
 /// Who has Cmd Space.
@@ -34,6 +36,7 @@ public final class SettingsModel {
         string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
     )!
 
+    public let preferences: LauncherPreferencesStore?
     public let hotKeys: HotKeySettings
     @ObservationIgnored private let clipboardStore: ClipboardStore
     @ObservationIgnored private let expander: SnippetExpander
@@ -43,7 +46,11 @@ public final class SettingsModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let openKeyboardSettingsPane: @MainActor () -> Void
 
-    public var tab: SettingsTab = .general
+    public var tab: SettingsTab = .general {
+        didSet {
+            if tab != .shortcuts { cancelRecording() }
+        }
+    }
     /// The action whose recorder is capturing; every hotkey is suspended meanwhile.
     public private(set) var recording: HotKeyAction?
     private var pendingConflict: HotKeyConflict?
@@ -63,8 +70,10 @@ public final class SettingsModel {
         keys: any APIKeyStoring,
         systemShortcuts: any SystemShortcutReading,
         defaults: UserDefaults = .standard,
+        preferences: LauncherPreferencesStore? = nil,
         openKeyboardSettings: @escaping @MainActor () -> Void = {}
     ) {
+        self.preferences = preferences
         self.hotKeys = hotKeys
         self.clipboardStore = clipboardStore
         self.expander = expander
@@ -74,6 +83,10 @@ public final class SettingsModel {
         self.defaults = defaults
         self.openKeyboardSettingsPane = openKeyboardSettings
         self.storedModelID = Self.modelID(in: defaults)
+        hotKeys.onAppsChanged = { [weak self] in
+            guard let self, let recording = self.recording, self.hotKeys.action(id: recording.id) == nil else { return }
+            self.cancelRecording()
+        }
     }
 
     // MARK: Hotkeys
@@ -87,6 +100,7 @@ public final class SettingsModel {
     }
 
     public func beginRecording(_ action: HotKeyAction) {
+        guard hotKeys.action(id: action.id) != nil else { return }
         notices[action] = nil
         pendingConflict = nil
         recording = action
