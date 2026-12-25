@@ -1,9 +1,12 @@
+import AppKit
 import MaceyCore
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The Settings window's tabs: features and Ask AI, then every hotkey.
+/// The Settings window for features, snippet transfer and shortcuts.
 struct SettingsView: View {
     let model: SettingsModel
+    @State private var appNotice: String?
     @State private var newKey = ""
 
     var body: some View {
@@ -23,6 +26,10 @@ struct SettingsView: View {
                     .tabItem { Text("Quicklinks") }
                     .tag(SettingsTab.quicklinks)
             }
+            SnippetSettingsView(model: model)
+                .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
+                .tabItem { Text("Snippets") }
+                .tag(SettingsTab.snippets)
             shortcuts
                 .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
                 .tabItem { Text("Shortcuts") }
@@ -45,6 +52,28 @@ struct SettingsView: View {
                     accessibilityRow(notice)
                 }
             }
+            Section("Clipboard History") {
+                Picker("Keep unpinned copies", selection: $model.clipboardRetention) {
+                    ForEach(ClipboardRetention.allCases, id: \.self) { retention in
+                        Text(retentionLabel(retention)).tag(retention)
+                    }
+                }
+                caption("History holds up to 200 unpinned copies. Shorter retention immediately removes older copies even when recording is off. Pins survive expiry.")
+                HStack {
+                    Text("Excluded apps")
+                    Spacer()
+                    Button("Add App…") { addApp() }
+                }
+                caption("Cut and Run uses the observed foreground app for future copies. With exclusions, it also skips copies from unknown sources.")
+                if let appNotice { caption(appNotice) }
+                ForEach(model.excludedBundleIDs, id: \.self) { id in
+                    HStack {
+                        Text(id).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Remove") { model.setExcluded(false, bundleID: id) }
+                    }
+                }
+            }
             Section("Ask AI") {
                 Picker("Model", selection: $model.selectedModelID) {
                     ForEach(AIModelCatalog.all, id: \.id) { item in
@@ -58,6 +87,29 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func retentionLabel(_ retention: ClipboardRetention) -> String {
+        switch retention {
+        case .noAgeLimit: return "No age limit"
+        case .oneDay: return "1 day"
+        default: return "\(retention.rawValue) days"
+        }
+    }
+
+    private func addApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let id = Bundle(url: url)?.bundleIdentifier,
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            appNotice = "This app has no bundle identifier."
+            return
+        }
+        appNotice = nil
+        model.setExcluded(true, bundleID: id)
     }
 
     // MARK: - Shortcuts

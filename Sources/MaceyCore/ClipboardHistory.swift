@@ -1,5 +1,13 @@
 import Foundation
 
+public enum ClipboardRetention: Int, CaseIterable, Sendable {
+    case noAgeLimit = 0
+    case oneDay = 1
+    case sevenDays = 7
+    case thirtyDays = 30
+    case ninetyDays = 90
+}
+
 public enum ClipKind: String, Codable, Hashable, CaseIterable, Sendable {
     case text
     case code
@@ -138,6 +146,12 @@ public struct ClipSection: Hashable, Sendable {
 
 extension ClipItem {
     private static let rowTitleLimit = 120
+
+    public var snippetText: String? {
+        guard kind != .image, kind != .file,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
 
     /// Two items with the same key are the same copy.
     public var contentKey: String {
@@ -368,6 +382,17 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         let removed = items.filter { !$0.pinned }
         items.removeAll { !$0.pinned }
         return removed
+    }
+
+    public mutating func removeExpired(retention: ClipboardRetention, now: Date) -> [ClipItem] {
+        guard retention != .noAgeLimit else { return [] }
+        let seconds = TimeInterval(retention.rawValue) * 86_400
+        func isExpired(_ item: ClipItem) -> Bool {
+            !item.pinned && now.timeIntervalSince(item.copiedAt) >= seconds
+        }
+        let expired = items.filter(isExpired)
+        if !expired.isEmpty { items.removeAll(where: isExpired) }
+        return expired
     }
 
     /// `Pinned`, then the unpinned items by day: `Today`, `Yesterday`, `Earlier`. Empty sections are left out.

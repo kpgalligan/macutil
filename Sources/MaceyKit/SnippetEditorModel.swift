@@ -10,8 +10,8 @@ public enum SnippetEditorFocus: Sendable, CaseIterable {
     case body
 }
 
-/// State of the pushed snippet editor. Unsaved fields live in `SnippetStore.draft`, so leaving the
-/// screen with Esc or by hiding the panel keeps them.
+/// The editor retains unsaved fields in memory across Esc and panel dismissal.
+/// Clip drafts are separate from ordinary snippet drafts.
 @MainActor
 @Observable
 public final class SnippetEditorModel: ScreenModel {
@@ -27,6 +27,8 @@ public final class SnippetEditorModel: ScreenModel {
     /// The stored snippet being edited, nil for a new one.
     @ObservationIgnored private let snippetID: UUID?
 
+    @ObservationIgnored private let clipID: UUID?
+
     private var name: String
     private var storedKeyword: String
     private var storedFolder: String
@@ -34,8 +36,35 @@ public final class SnippetEditorModel: ScreenModel {
     public private(set) var focus: SnippetEditorFocus
     public private(set) var problem: String?
 
-    public init(
+    public static func make(
+        query: String,
+        clipboardStore: ClipboardStore,
+        store: SnippetStore,
+        now: @escaping @MainActor () -> Date = { Date() },
+        onClose: @escaping @MainActor (UUID?) -> Void
+    ) -> SnippetEditorModel? {
+        if query.hasPrefix("clip:") {
+            guard clipboardStore.isEnabled,
+                  let id = UUID(uuidString: String(query.dropFirst(5))),
+                  let text = clipboardStore.history.items.first(where: { $0.id == id })?.snippetText
+            else { return nil }
+            return SnippetEditorModel(snippetID: nil, clip: (id, text), store: store, now: now, onClose: onClose)
+        }
+        return SnippetEditorModel(snippetID: UUID(uuidString: query), store: store, now: now, onClose: onClose)
+    }
+
+    public convenience init(
         snippetID: UUID?,
+        store: SnippetStore,
+        now: @escaping @MainActor () -> Date = { Date() },
+        onClose: @escaping @MainActor (UUID?) -> Void
+    ) {
+        self.init(snippetID: snippetID, clip: nil, store: store, now: now, onClose: onClose)
+    }
+
+    private init(
+        snippetID: UUID?,
+        clip: (id: UUID, text: String)?,
         store: SnippetStore,
         now: @escaping @MainActor () -> Date = { Date() },
         onClose: @escaping @MainActor (UUID?) -> Void
@@ -46,7 +75,14 @@ public final class SnippetEditorModel: ScreenModel {
         self.onClose = onClose
         self.snippetID = existing?.id
         self.title = existing == nil ? "New Snippet" : "Edit Snippet"
-        if let draft = store.draft, draft.snippetID == existing?.id {
+        clipID = clip?.id
+        let draft: SnippetDraft?
+        if let clip {
+            draft = store.clipDraft?.clipID == clip.id ? store.clipDraft?.draft : nil
+        } else {
+            draft = store.draft
+        }
+        if let draft, draft.snippetID == existing?.id {
             name = draft.name
             storedKeyword = draft.keyword
             storedFolder = draft.folder
@@ -60,7 +96,7 @@ public final class SnippetEditorModel: ScreenModel {
             name = ""
             storedKeyword = ""
             storedFolder = store.library.suggestedFolder
-            storedBody = ""
+            storedBody = clip?.text ?? ""
         }
         focus = existing == nil ? .name : .body
     }
@@ -128,12 +164,15 @@ public final class SnippetEditorModel: ScreenModel {
         case SnippetCommand.save:
             save()
         case SnippetCommand.discard:
-            store.draft = nil
+            clearDraft()
             onClose(nil)
         case SnippetCommand.delete:
             guard let snippetID else { return }
-            store.remove(id: snippetID)
-            store.draft = nil
+            guard store.remove(id: snippetID) else {
+                problem = "Could not delete the snippet. Check the snippet library and try again."
+                return
+            }
+            clearDraft()
             onClose(nil)
         case ScreenCommand.tab:
             let all = SnippetEditorFocus.allCases
@@ -148,13 +187,26 @@ public final class SnippetEditorModel: ScreenModel {
 
     private func fieldChanged() {
         problem = nil
-        store.draft = SnippetDraft(
+        let draft = SnippetDraft(
             snippetID: snippetID,
             name: name,
             keyword: storedKeyword,
             folder: storedFolder,
             body: storedBody
         )
+        if let clipID {
+            store.clipDraft = (clipID, draft)
+        } else {
+            store.draft = draft
+        }
+    }
+
+    private func clearDraft() {
+        if let clipID {
+            if store.clipDraft?.clipID == clipID { store.clipDraft = nil }
+        } else {
+            store.draft = nil
+        }
     }
 
     private func save() {
@@ -171,15 +223,18 @@ public final class SnippetEditorModel: ScreenModel {
             return
         }
         let id = snippetID ?? UUID()
-        store.save(Snippet(
+        guard store.save(Snippet(
             id: id,
             name: name,
             keyword: storedKeyword,
             folder: storedFolder,
             body: storedBody,
             modifiedAt: now()
-        ))
-        store.draft = nil
+        )) else {
+            problem = "Could not save the snippet. Check the snippet library and try again."
+            return
+        }
+        clearDraft()
         onClose(id)
     }
 

@@ -8,6 +8,7 @@ public enum ClipboardCommand {
     public static let copy = "copy"
     public static let pin = "pin"
     public static let unpin = "unpin"
+    public static let createSnippet = "create-snippet"
     public static let delete = "delete"
     public static let clear = "clear"
     public static let turnOn = "turn-on"
@@ -138,6 +139,13 @@ public final class ClipboardScreenModel: ScreenModel {
                 ? command(ClipboardCommand.unpin, "Unpin")
                 : command(ClipboardCommand.pin, "Pin")
         )
+        if item.snippetText != nil {
+            actions.append(ResultAction(
+                id: ClipboardCommand.createSnippet,
+                title: "Create Snippet",
+                effect: .pushScreen(.snippetEditor, query: "clip:\(item.id.uuidString)")
+            ))
+        }
         actions.append(command(ClipboardCommand.delete, "Delete"))
         actions.append(command(ClipboardCommand.clear, "Clear Unpinned History"))
         actions.append(command(ClipboardCommand.turnOff, "Turn Off Clipboard History"))

@@ -32,6 +32,64 @@ struct SnippetTests {
         return library
     }
 
+    @Test func unresolvedLiteralForms() {
+        let body = """
+        {date} {cursor} {clipboard} {Date} {{time}} {argument name="client"}
+        {date format="yyyy"} {time} { } {} {1} {unfinished
+        } {outer {date}} {abc
+        xyz}
+        """
+        #expect(SnippetTemplate.unresolvedPlaceholders(in: body) == [
+            "{Date}", "{time}", #"{argument name="client"}"#, #"{date format="yyyy"}"#
+        ])
+    }
+
+    @Test func portableJSON() throws {
+        let data = Data(#"[{"name":" Hi ","text":" a\r\nb ","keyword":" ;hi ","folder":" Work ","id":3},{"name":"B","text":"b","folder":null,"keyword":null}]"#.utf8)
+        let rows = try SnippetTransfer.decode(data, at: now)
+        #expect(rows.allSatisfy { $0.included && $0.snippet.modifiedAt == now })
+        #expect(rows[0].snippet.name == "Hi")
+        #expect(rows[0].snippet.body == " a\nb ")
+        #expect(rows[0].snippet.keyword == ";hi")
+        #expect(rows[0].snippet.folder == "Work")
+        #expect(rows[1].snippet.folder == "General")
+        let merged = try #require(SnippetTransfer.review(rows, against: SnippetLibrary()).merged)
+        let encoded = try SnippetTransfer.encode(merged)
+        let objects = try #require(JSONSerialization.jsonObject(with: encoded) as? [[String: String]])
+        #expect(objects == [
+            ["name": "Hi", "text": " a\nb ", "keyword": ";hi", "folder": "Work"],
+            ["name": "B", "text": "b", "folder": "General"]
+        ])
+        let again = try SnippetTransfer.decode(encoded, at: now)
+        #expect(again.map(\.id) != rows.map(\.id))
+        for invalid in ["{}", "[{}]", #"[{"name":"ok","text":"body"},{"name":"bad","text":3}]"#,
+                        #"[{"name":"bad","text":"body","keyword":false}]"#] {
+            #expect(throws: (any Error).self) { try SnippetTransfer.decode(Data(invalid.utf8), at: now) }
+        }
+    }
+
+    @Test func reviewConflictsAndRepairs() throws {
+        let existing = snippet("Existing", keyword: ";ab")
+        let original = library([existing])
+        var rows = [
+            snippet("Existing keyword", keyword: ";ab"), snippet("Overlap", keyword: ";abc"),
+            snippet("Case", keyword: ";AB"), snippet("Duplicate", keyword: " ;AB "),
+            snippet(" ", keyword: "aa"), snippet("Blank", body: " \n"), existing
+        ].map { SnippetImportRow(snippet: $0) }
+        let review = SnippetTransfer.review(rows, against: original)
+        #expect(review.merged == nil)
+        #expect(Set(review.problems.keys) == Set(rows.map(\.id)).subtracting([rows[2].id]))
+        rows[0].snippet.keyword = " "
+        rows[1].included = false
+        rows[2].included = false
+        rows[4].included = false
+        rows[5].included = false
+        rows[6].included = false
+        let merged = try #require(SnippetTransfer.review(rows, against: original).merged)
+        #expect(merged.snippets.map(\.keyword) == [";ab", "", ";AB"])
+        #expect(SnippetTransfer.review([], against: original).merged == nil)
+    }
+
     // MARK: Template
 
     @Test func partsSplitTextAndTokens() {

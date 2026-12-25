@@ -18,6 +18,7 @@ struct ClipboardScreenModelTests {
     let fixture: Fixture
     let clip = ClipFixture()
     let store: ClipboardStore
+    let snippets = SnippetStore(fileURL: SnippetFixture().fileURL)
     let clipboard = FakeClipboard()
     let frontApps: FakeFrontApps
     let permission = FakePermission(granted: true)
@@ -45,7 +46,14 @@ struct ClipboardScreenModelTests {
         let paster = self.paster
         let defaults = clip.defaults
         let now = self.now
+        let snippets = self.snippets
+        weak var launcher: LauncherModel?
         model = LauncherModel(root: root, performer: performer, usage: usage) { screen, query in
+            if screen == .snippetEditor {
+                return SnippetEditorModel.make(query: query, clipboardStore: store, store: snippets, now: { now }) { _ in
+                    launcher?.pop()
+                }
+            }
             guard screen == .clipboardHistory else { return nil }
             return ClipboardScreenModel(
                 query: query,
@@ -59,6 +67,7 @@ struct ClipboardScreenModelTests {
                 now: { now }
             )
         }
+        launcher = model
         let counter = dismissCounter
         model.onDismiss = { counter.count += 1 }
     }
@@ -134,7 +143,7 @@ struct ClipboardScreenModelTests {
         let screen = try open()
         let result = try #require(screen.selectedResult)
         #expect(result.actions.first?.title == "Paste to Safari")
-        #expect(result.actions.map(\.id) == ["paste", "copy", "pin", "delete", "clear", "turn-off"])
+        #expect(result.actions.map(\.id) == ["paste", "copy", "pin", "create-snippet", "delete", "clear", "turn-off"])
 
         model.performPrimary()
 
@@ -192,7 +201,7 @@ struct ClipboardScreenModelTests {
         record(["hello"])
         let screen = try open()
         #expect(screen.target == nil)
-        #expect(actionIDs(screen) == ["copy", "pin", "delete", "clear", "turn-off"])
+        #expect(actionIDs(screen) == ["copy", "pin", "create-snippet", "delete", "clear", "turn-off"])
 
         model.performPrimary()
 
@@ -200,6 +209,72 @@ struct ClipboardScreenModelTests {
         #expect(paster.pasted.isEmpty)
         #expect(permission.requests == 0)
         #expect(dismissals == 1)
+    }
+
+    @Test func clipEditorDraftAndSave() throws {
+        let body = "   first\nsecond {time}\n" + String(repeating: "x", count: 200)
+        record([body])
+        let before = store.history
+        let draft = SnippetDraft(snippetID: nil, name: "Other", keyword: ";o", folder: "Work", body: "draft")
+        snippets.draft = draft
+        let screen = try open()
+        let result = try #require(screen.selectedResult)
+        let action = try #require(result.actions.first { $0.id == ClipboardCommand.createSnippet })
+        #expect(action.effect == .pushScreen(.snippetEditor, query: result.id))
+        model.perform(action, on: result)
+        let editor = try #require(model.top as? SnippetEditorModel)
+        #expect(editor.focus == .name && editor.query.isEmpty && editor.keyword.isEmpty)
+        #expect(editor.folder == "General" && editor.body == body)
+        editor.query = "New"
+        editor.body = "Updated"
+        model.escape()
+        #expect(snippets.draft == draft && snippets.library.snippets.isEmpty)
+        model.perform(action, on: result)
+        let restored = try #require(model.top as? SnippetEditorModel)
+        #expect(restored.query == "New" && restored.body == "Updated")
+        restored.perform(command: SnippetCommand.discard)
+        #expect(snippets.clipDraft == nil && snippets.draft == draft)
+        model.perform(action, on: result)
+        let clean = try #require(model.top as? SnippetEditorModel)
+        #expect(clean.body == body)
+        clean.query = "Saved"
+        clean.perform(command: SnippetCommand.save)
+        #expect(snippets.library.snippets.first?.body == body)
+        #expect(snippets.draft == draft && snippets.clipDraft == nil)
+        #expect(store.history == before && usage.history.records.isEmpty)
+        #expect(clipboard.reads == 0 && clipboard.writes.isEmpty && permission.requests == 0)
+        #expect(paster.pasted.isEmpty && dismissals == 0)
+    }
+
+    @Test func onlyEligibleCurrentClipsOpenEditor() throws {
+        record(["#123", "https://example.com", "func example() {", "text"])
+        let screen = try open()
+        for item in store.history.items {
+            screen.select(id: item.id)
+            #expect(actionIDs(screen).contains(ClipboardCommand.createSnippet))
+        }
+        store.record(.files(["/tmp/a"]), source: nil, at: now)
+        let file = try #require(screen.store.history.items.first)
+        screen.select(id: file.id)
+        #expect(!actionIDs(screen).contains(ClipboardCommand.createSnippet))
+        store.record(.image(png: ClipFixture.png(), width: 3, height: 2), source: nil, at: now)
+        let image = try #require(store.history.items.first)
+        screen.select(id: image.id)
+        #expect(!actionIDs(screen).contains(ClipboardCommand.createSnippet))
+        let clip = try #require(store.history.items.last)
+        screen.select(id: clip.id)
+        let result = try #require(screen.selectedResult)
+        let action = try #require(result.actions.first { $0.id == ClipboardCommand.createSnippet })
+        store.isEnabled = false
+        model.push(.snippetEditor, query: result.id)
+        #expect(model.top === screen)
+        store.isEnabled = true
+        store.remove(id: clip.id)
+        model.perform(action, on: result)
+        for route in [result.id, "clip:bad", "clip:\(file.id)", "clip:\(image.id)"] {
+            model.push(.snippetEditor, query: route)
+            #expect(model.top === screen)
+        }
     }
 
     // MARK: Pin, delete, clear

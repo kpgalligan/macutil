@@ -29,6 +29,31 @@ public struct SnippetExpansion: Hashable, Sendable {
 }
 
 public enum SnippetTemplate {
+    /// Report literal placeholder forms without evaluating any tokens.
+    public static func unresolvedPlaceholders(in body: String) -> [String] {
+        let supported = Set(SnippetToken.allCases.map(\.text))
+        var seen = Set<String>()
+        var result: [String] = []
+        var start: String.Index?
+        for index in body.indices {
+            let character = body[index]
+            if character == "{" {
+                start = index
+            } else if character.isNewline {
+                start = nil
+            } else if character == "}", let opening = start {
+                start = nil
+                let first = body[body.index(after: opening)]
+                guard first.isLetter || first == "_" else { continue }
+                let group = String(body[opening...index])
+                if !supported.contains(group), seen.insert(group).inserted {
+                    result.append(group)
+                }
+            }
+        }
+        return result
+    }
+
     /// The body as text runs and tokens. Other braces are literal text.
     public static func parts(_ body: String) -> [SnippetPart] {
         var result: [SnippetPart] = []

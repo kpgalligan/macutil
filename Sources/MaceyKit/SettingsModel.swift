@@ -7,6 +7,7 @@ public enum SettingsTab: Hashable, Sendable {
     case shortcuts
     case launcher
     case quicklinks
+    case snippets
 }
 
 /// Who has Cmd Space.
@@ -39,6 +40,7 @@ public final class SettingsModel {
     public let preferences: LauncherPreferencesStore?
     public let hotKeys: HotKeySettings
     @ObservationIgnored private let clipboardStore: ClipboardStore
+    @ObservationIgnored private let snippetStore: SnippetStore
     @ObservationIgnored private let expander: SnippetExpander
     @ObservationIgnored private let permission: any AccessibilityPermission
     @ObservationIgnored private let keys: any APIKeyStoring
@@ -65,6 +67,7 @@ public final class SettingsModel {
     public init(
         hotKeys: HotKeySettings,
         clipboardStore: ClipboardStore,
+        snippetStore: SnippetStore,
         expander: SnippetExpander,
         permission: any AccessibilityPermission,
         keys: any APIKeyStoring,
@@ -76,6 +79,7 @@ public final class SettingsModel {
         self.preferences = preferences
         self.hotKeys = hotKeys
         self.clipboardStore = clipboardStore
+        self.snippetStore = snippetStore
         self.expander = expander
         self.permission = permission
         self.keys = keys
@@ -185,6 +189,19 @@ public final class SettingsModel {
         set { clipboardStore.isEnabled = newValue }
     }
 
+    public var clipboardRetention: ClipboardRetention {
+        get { clipboardStore.retention }
+        set { clipboardStore.retention = newValue }
+    }
+
+    public var excludedBundleIDs: [String] {
+        clipboardStore.excludedBundleIDs.sorted()
+    }
+
+    public func setExcluded(_ excluded: Bool, bundleID: String) {
+        clipboardStore.setExcluded(excluded, bundleID: bundleID)
+    }
+
     public var snippetExpansionEnabled: Bool {
         get { expander.isEnabled }
         set {
@@ -214,6 +231,53 @@ public final class SettingsModel {
 
     public func requestAccessibility() {
         permission.request()
+    }
+
+    // MARK: Snippet transfer
+
+    public var snippetRows: [SnippetImportRow] = []
+    public private(set) var snippetNotice: String?
+
+    public var snippetReview: SnippetImportReview {
+        SnippetTransfer.review(snippetRows, against: snippetStore.library)
+    }
+
+    public func previewSnippets(from url: URL) {
+        do {
+            snippetRows = try snippetStore.previewImport(from: url)
+            snippetNotice = snippetRows.isEmpty ? "This file contains no snippets." : nil
+        } catch {
+            snippetRows = []
+            snippetNotice = "Could not read the file. Choose a JSON array with a name and text for each snippet."
+        }
+    }
+
+    public func cancelSnippetImport() {
+        snippetRows = []
+        snippetNotice = nil
+    }
+
+    public func confirmSnippetImport() {
+        do {
+            let count = try snippetStore.importRows(snippetRows)
+            snippetRows = []
+            snippetNotice = "Imported \(count) snippets."
+        } catch SnippetStore.TransferError.invalidSelection {
+            snippetNotice = "Select at least one snippet and resolve the highlighted problems."
+        } catch {
+            snippetNotice = "Could not save the snippets. Check the library and try again."
+        }
+    }
+
+    public func exportSnippets(to url: URL) {
+        do {
+            try snippetStore.exportSnippets(to: url)
+            snippetNotice = "Exported \(snippetStore.library.snippets.count) snippets."
+        } catch SnippetStore.TransferError.internalDestination {
+            snippetNotice = "Choose a destination outside the saved snippet library."
+        } catch {
+            snippetNotice = "Could not export snippets. Check the library and destination."
+        }
     }
 
     // MARK: Ask AI

@@ -48,6 +48,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         let paster = SystemPaster()
         let watcher = PasteboardWatcher(clipboard: clipboard, store: clipboardStore, frontApps: frontApps)
+        frontApps.onWillChange = { [weak watcher] previous, next in
+            watcher?.sourceWillChange(from: previous, to: next)
+        }
+        clipboardStore.onCapturePolicyChange = { [weak watcher] in
+            watcher?.discardPendingChange()
+        }
         watcher.start()
         pasteboardWatcher = watcher
         let snippetStore = SnippetStore()
@@ -63,6 +69,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let settingsModel = SettingsModel(
             hotKeys: hotKeys,
             clipboardStore: clipboardStore,
+            snippetStore: snippetStore,
             expander: expander,
             permission: permission,
             keys: keys,
@@ -114,7 +121,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     permission: permission
                 )
             case .snippetEditor:
-                return SnippetEditorModel(snippetID: UUID(uuidString: query), store: snippetStore) { savedID in
+                return SnippetEditorModel.make(
+                    query: query, clipboardStore: clipboardStore, store: snippetStore
+                ) { savedID in
                     guard let model = weakModel else { return }
                     model.pop()
                     if let savedID, let list = model.top as? SnippetsScreenModel {

@@ -173,11 +173,23 @@ public final class PasteboardWatcher {
     }
 
     public func poll() {
+        store.pruneExpired()
         let count = clipboard.changeCount
         guard count != lastChangeCount else { return }
         lastChangeCount = count
-        guard store.isEnabled, clipboard.accessState != .denied else { return }
-        guard let payload = clipboard.read() else { return }
-        store.record(payload, source: frontApps.current, at: Date())
+        let source = frontApps.current
+        guard store.isEnabled, !store.isExcluded(source), clipboard.accessState != .denied else { return }
+        guard let payload = clipboard.read(), clipboard.changeCount == count else { return }
+        store.record(payload, source: source, at: store.now())
+    }
+
+    func discardPendingChange() {
+        lastChangeCount = clipboard.changeCount
+    }
+
+    func sourceWillChange(from previous: FrontApp?, to next: FrontApp?) {
+        if store.isExcluded(previous) || store.isExcluded(next) {
+            discardPendingChange()
+        }
     }
 }

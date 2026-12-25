@@ -41,7 +41,7 @@ struct ClipboardView: View {
             Text("Clipboard history is off")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.primaryText)
-            Text("Turn it on and Cut and Run keeps the last 200 things you copy on this Mac until you delete them. Copies that apps mark as passwords are skipped.")
+            Text("Cut and Run keeps up to 200 unpinned copies when history is on. Your retention setting still applies while recording is off. Pins survive expiry. Copies marked as passwords are skipped.")
                 .font(.system(size: Theme.captionFontSize))
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

@@ -19,6 +19,23 @@ struct ClipboardHistoryTests {
         ClipItem(kind: kind, text: text, sourceApp: app, copiedAt: date, pinned: pinned)
     }
 
+    @Test func elapsedRetention() {
+        var history = ClipboardHistory()
+        let pinned = text("pinned", at: now - day * 100, pinned: true)
+        let exact = text("exact", at: now - day)
+        let future = text("future", at: now + 1)
+        let recent = text("recent", at: now - day + 0.5)
+        for item in [pinned, exact, recent, future] { history.insert(item) }
+        #expect(history.removeExpired(retention: .noAgeLimit, now: now).isEmpty)
+        #expect(history.removeExpired(retention: .oneDay, now: now) == [exact])
+        #expect(history.items == [future, recent, pinned])
+        for kind in ClipKind.allCases {
+            let item = text("  body  ", at: now, kind: kind)
+            #expect(item.snippetText == (kind == .file || kind == .image ? nil : item.text))
+        }
+        #expect(text(" \n", at: now).snippetText == nil)
+    }
+
     // MARK: Classifier
 
     @Test func classifierCases() {

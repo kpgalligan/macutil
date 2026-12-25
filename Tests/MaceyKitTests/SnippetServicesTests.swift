@@ -104,6 +104,86 @@ struct SnippetServicesTests {
         #expect(SnippetStore(fileURL: fixture.fileURL).draft == nil)
     }
 
+    @Test func atomicImportAndRoundTrip() throws {
+        let store = SnippetStore(fileURL: fixture.fileURL)
+        let original = snippet("Original", keyword: ";sig")
+        #expect(store.save(original))
+        let draft = SnippetDraft(snippetID: nil, name: "draft", keyword: "", folder: "", body: "draft")
+        store.draft = draft
+        store.clipDraft = (UUID(), draft)
+        let backup = fixture.fileURL.deletingLastPathComponent().appendingPathComponent("backup.json")
+        let bytes = try Data(contentsOf: fixture.fileURL)
+        let rows = [SnippetImportRow(snippet: snippet("One")), SnippetImportRow(snippet: snippet("Two", keyword: ";sig"))]
+        #expect(throws: (any Error).self) { try store.importRows(rows) }
+        #expect(throws: (any Error).self) { try store.importRows([]) }
+        #expect(try Data(contentsOf: fixture.fileURL) == bytes)
+        #expect(try store.importRows([rows[0]]) == 1)
+        #expect(store.library.snippets == [original, rows[0].snippet])
+        #expect(store.draft == draft && store.clipDraft?.draft == draft)
+        #expect(SnippetStore(fileURL: fixture.fileURL).library == store.library)
+        try store.exportSnippets(to: backup)
+        let fresh = SnippetStore(fileURL: SnippetFixture().fileURL)
+        let imported = try fresh.previewImport(from: backup)
+        #expect(try fresh.importRows(imported) == 2)
+        #expect(fresh.library.snippets.map(\.name) == store.library.snippets.map(\.name))
+        #expect(fresh.library.snippets.map(\.keyword) == store.library.snippets.map(\.keyword))
+        #expect(fresh.library.snippets.map(\.body) == store.library.snippets.map(\.body))
+        let alias = backup.deletingLastPathComponent().appendingPathComponent("alias.json")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.fileURL)
+        let saved = try Data(contentsOf: fixture.fileURL)
+        let variant = backup.deletingLastPathComponent().appendingPathComponent("SNIPPETS.json")
+        var destinations = [fixture.fileURL, alias]
+        if FileManager.default.fileExists(atPath: variant.path) {
+            destinations.append(variant)
+        }
+        for url in destinations {
+            #expect(throws: (any Error).self) { try store.exportSnippets(to: url) }
+        }
+        #expect(try Data(contentsOf: fixture.fileURL) == saved)
+    }
+
+    @Test func corruptStorageProtectsBackupAndNewLibraryExportsEmpty() throws {
+        let files = FileManager.default
+        let directory = fixture.fileURL.deletingLastPathComponent()
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let backup = directory.appendingPathComponent("backup.json")
+        try SnippetStore(fileURL: fixture.fileURL).exportSnippets(to: backup)
+        #expect(try Data(contentsOf: backup) == Data("[]".utf8))
+        let bytes = Data("existing backup".utf8)
+        let corrupt = Data("invalid".utf8)
+        try bytes.write(to: backup)
+        try corrupt.write(to: fixture.fileURL)
+        let store = SnippetStore(fileURL: fixture.fileURL)
+        #expect(!store.save(snippet("New")))
+        #expect(throws: (any Error).self) { try store.importRows([SnippetImportRow(snippet: snippet("One"))]) }
+        #expect(throws: (any Error).self) { try store.exportSnippets(to: backup) }
+        #expect(try Data(contentsOf: backup) == bytes)
+        #expect(try Data(contentsOf: fixture.fileURL) == corrupt)
+    }
+
+    @Test func editorAndImportKeepChangesOnWriteFailure() throws {
+        let store = SnippetStore(fileURL: fixture.fileURL)
+        #expect(store.save(snippet("Existing")))
+        let before = store.library
+        try FileManager.default.removeItem(at: fixture.fileURL)
+        try FileManager.default.createDirectory(at: fixture.fileURL, withIntermediateDirectories: false)
+        var closed = false
+        let editor = SnippetEditorModel(snippetID: nil, store: store) { _ in closed = true }
+        editor.query = "New"
+        editor.body = "example"
+        editor.perform(command: SnippetCommand.save)
+        #expect(!closed && editor.problem != nil && store.draft?.body == "example")
+        let existing = try #require(before.snippets.first)
+        let editing = SnippetEditorModel(snippetID: existing.id, store: store) { _ in closed = true }
+        editing.body = "edited"
+        let draft = try #require(store.draft)
+        editing.perform(command: SnippetCommand.delete)
+        #expect(!closed && editing.problem != nil && store.draft == draft)
+        #expect(store.library == before)
+        #expect(throws: (any Error).self) { try store.importRows([SnippetImportRow(snippet: snippet("One"))]) }
+        #expect(store.library == before)
+    }
+
     // MARK: Inserter
 
     @Test func noClipboardTokenAndAsksNeverReads() {

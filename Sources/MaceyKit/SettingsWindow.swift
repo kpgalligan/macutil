@@ -35,6 +35,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         model.cancelRecording()
+        model.cancelSnippetImport()
     }
 
     private func makeWindow() -> NSWindow {

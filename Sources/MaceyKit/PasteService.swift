@@ -24,12 +24,18 @@ public protocol FrontAppProviding: AnyObject {
 /// Remembers the last app other than Cut and Run that became active.
 @MainActor
 public final class FrontAppTracker: FrontAppProviding {
-    private let ownPID = ProcessInfo.processInfo.processIdentifier
-    private var last: NSRunningApplication?
+    private let ownPID: Int32
+    private var resolveCurrent: (@MainActor () -> FrontApp?)?
     private var observer: NSObjectProtocol?
+    var onWillChange: (@MainActor (FrontApp?, FrontApp?) -> Void)?
 
-    public init() {
-        remember(NSWorkspace.shared.frontmostApplication)
+    init(ownPID: Int32) {
+        self.ownPID = ownPID
+    }
+
+    public convenience init() {
+        self.init(ownPID: ProcessInfo.processInfo.processIdentifier)
+        remember(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -38,24 +44,32 @@ public final class FrontAppTracker: FrontAppProviding {
             let pid = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
                 .processIdentifier
             MainActor.assumeIsolated {
-                guard let pid else { return }
-                self?.remember(NSRunningApplication(processIdentifier: pid))
+                self?.remember(pid)
             }
         }
     }
 
     public var current: FrontApp? {
-        guard let app = last, !app.isTerminated else { return nil }
-        return FrontApp(
-            name: app.localizedName ?? app.bundleIdentifier ?? "App",
-            bundleID: app.bundleIdentifier,
-            pid: app.processIdentifier
-        )
+        resolveCurrent?()
     }
 
-    private func remember(_ app: NSRunningApplication?) {
-        guard let app, app.processIdentifier != ownPID else { return }
-        last = app
+    func didActivate(pid: Int32?, resolve: @escaping @MainActor () -> FrontApp?) {
+        guard pid != ownPID else { return }
+        let next = pid == nil ? nil : resolve()
+        onWillChange?(current, next)
+        resolveCurrent = next == nil ? nil : resolve
+    }
+
+    private func remember(_ pid: Int32?) {
+        let app = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+        didActivate(pid: pid) {
+            guard let app, !app.isTerminated else { return nil }
+            return FrontApp(
+                name: app.localizedName ?? app.bundleIdentifier ?? "App",
+                bundleID: app.bundleIdentifier,
+                pid: app.processIdentifier
+            )
+        }
     }
 }
 

@@ -427,7 +427,8 @@ struct SystemShortcutReaderTests {
 @MainActor
 struct SettingsModelTests {
     let clips = ClipFixture()
-    let snippets = SnippetFixture()
+    let snippets: SnippetFixture
+    let snippetStore: SnippetStore
     let defaults: UserDefaults
     let registrar = FakeRegistrar()
     let permission = FakePermission(granted: true)
@@ -438,12 +439,18 @@ struct SettingsModelTests {
     let model: SettingsModel
 
     init() {
+        self.init(snippets: SnippetFixture())
+    }
+
+    private init(snippets: SnippetFixture) {
+        self.snippets = snippets
         let defaults = UserDefaults(suiteName: "MaceySettingsTests-\(UUID().uuidString)")!
         self.defaults = defaults
         let registrar = self.registrar
         hotKeys = HotKeySettings(defaults: defaults) { registrar.register($0, $1) }
+        snippetStore = SnippetStore(fileURL: snippets.fileURL)
         let expander = SnippetExpander(
-            store: SnippetStore(fileURL: snippets.fileURL),
+            store: snippetStore,
             inserter: SnippetInserter(
                 clipboard: FakeClipboard(),
                 typer: FakeTyper(),
@@ -459,6 +466,7 @@ struct SettingsModelTests {
         model = SettingsModel(
             hotKeys: hotKeys,
             clipboardStore: ClipboardStore(directory: clips.directory, defaults: clips.defaults),
+            snippetStore: snippetStore,
             expander: expander,
             permission: permission,
             keys: keys,
@@ -796,6 +804,89 @@ struct SettingsModelTests {
         permission.isGranted = true
         model.reload()
         #expect(model.accessibilityNotice == nil)
+    }
+
+    @Test func clipboardPoliciesPersistWhileOff() {
+        #expect(model.clipboardRetention == .noAgeLimit && model.excludedBundleIDs.isEmpty)
+        model.clipboardRetention = .oneDay
+        model.setExcluded(true, bundleID: " Z.App ")
+        model.setExcluded(true, bundleID: "a.app")
+        model.setExcluded(true, bundleID: "A.APP")
+        model.setExcluded(true, bundleID: " ")
+        #expect(model.excludedBundleIDs == ["a.app", "z.app"])
+        #expect(clips.defaults.stringArray(forKey: "clipboard.excludedBundleIDs") == model.excludedBundleIDs)
+        let reloaded = ClipboardStore(directory: clips.directory, defaults: clips.defaults)
+        #expect(reloaded.retention == .oneDay && !reloaded.isEnabled)
+        #expect(reloaded.excludedBundleIDs == ["a.app", "z.app"])
+        model.setExcluded(false, bundleID: " Z.APP")
+        #expect(model.excludedBundleIDs == ["a.app"])
+        clips.defaults.set(5, forKey: "clipboard.retentionDays")
+        #expect(ClipboardStore(directory: clips.directory, defaults: clips.defaults).retention == .noAgeLimit)
+    }
+
+    @Test func importReviewRechecksLiveLibraryAndPreservesDraft() throws {
+        let url = clips.directory.appendingPathComponent("import.json")
+        try FileManager.default.createDirectory(at: clips.directory, withIntermediateDirectories: true)
+        try Data(#"[{"name":"One","text":"{time}","keyword":";hi"},{"name":"Two","text":"hi","keyword":";hi"}]"#.utf8).write(to: url)
+        let draft = SnippetDraft(snippetID: nil, name: "draft", keyword: "", folder: "", body: "draft")
+        snippetStore.draft = draft
+        model.previewSnippets(from: url)
+        #expect(model.snippetRows.count == 2 && model.snippetReview.merged == nil)
+        model.cancelSnippetImport()
+        #expect(model.snippetRows.isEmpty && snippetStore.library.snippets.isEmpty)
+        model.previewSnippets(from: url)
+        model.snippetRows[1].included = false
+        model.reload()
+        #expect(model.snippetReview.merged != nil)
+        let existing = Snippet(name: "Existing", keyword: ";hi", folder: "Work", body: "body", modifiedAt: SnippetFixture.now)
+        #expect(snippetStore.save(existing))
+        model.confirmSnippetImport()
+        #expect(model.snippetNotice != nil && model.snippetRows.count == 2)
+        #expect(snippetStore.library.snippets == [existing])
+        model.snippetRows[0].snippet.keyword = ""
+        model.confirmSnippetImport()
+        #expect(model.snippetRows.isEmpty && snippetStore.library.snippets.count == 2)
+        #expect(snippetStore.draft == draft)
+        model.exportSnippets(to: url)
+        #expect(try snippetStore.previewImport(from: url).count == 2)
+        model.previewSnippets(from: url)
+        let window = SettingsWindowController(model: model)
+        window.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        #expect(model.snippetRows.count == 2)
+        window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(model.snippetRows.isEmpty)
+        for invalid in ["[]", "[{}]"] {
+            try Data(invalid.utf8).write(to: url)
+            model.previewSnippets(from: url)
+            #expect(model.snippetRows.isEmpty && model.snippetNotice != nil)
+        }
+    }
+
+    @Test func corruptLibraryReportsExportFailureWithoutTouchingBackup() throws {
+        let fixture = SnippetFixture()
+        let directory = fixture.fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let backup = directory.appendingPathComponent("backup.json")
+        let bytes = Data("original".utf8)
+        let invalid = Data("invalid".utf8)
+        try invalid.write(to: fixture.fileURL)
+        try bytes.write(to: backup)
+        let settings = SettingsModelTests(snippets: fixture).model
+        settings.exportSnippets(to: backup)
+        #expect(settings.snippetNotice?.contains("Could not export") == true)
+        #expect(try Data(contentsOf: backup) == bytes)
+        #expect(try Data(contentsOf: fixture.fileURL) == invalid)
+    }
+
+    @Test func failedImportRetainsReview() throws {
+        let url = clips.directory.appendingPathComponent("import.json")
+        try FileManager.default.createDirectory(at: clips.directory, withIntermediateDirectories: true)
+        try Data(#"[{"name":"One","text":"Body"}]"#.utf8).write(to: url)
+        model.previewSnippets(from: url)
+        try FileManager.default.createDirectory(at: snippets.fileURL, withIntermediateDirectories: true)
+        model.confirmSnippetImport()
+        #expect(model.snippetNotice != nil && model.snippetRows.count == 1)
+        #expect(snippetStore.library.snippets.isEmpty)
     }
 
     // MARK: Ask AI

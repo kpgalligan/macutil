@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import MaceyCore
 import Observation
@@ -13,13 +14,35 @@ public final class ClipboardStore {
     public static let enabledDefaultsKey = "clipboard.enabled"
     public static let maxImageBytes = 10_000_000
 
+    private static let retentionKey = "clipboard.retentionDays"
+    private static let exclusionsKey = "clipboard.excludedBundleIDs"
+
+    @ObservationIgnored let now: @MainActor () -> Date
+    @ObservationIgnored var onCapturePolicyChange: (@MainActor () -> Void)?
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let defaults: UserDefaults
 
     public private(set) var history: ClipboardHistory
     private var storedEnabled: Bool
 
-    public init(directory: URL = ClipboardStore.defaultDirectory, defaults: UserDefaults = .standard) {
+    public private(set) var excludedBundleIDs: Set<String>
+    public var retention: ClipboardRetention {
+        didSet {
+            guard retention != oldValue else { return }
+            defaults.set(retention.rawValue, forKey: Self.retentionKey)
+            pruneExpired()
+        }
+    }
+
+    public init(
+        directory: URL = ClipboardStore.defaultDirectory,
+        defaults: UserDefaults = .standard,
+        now: @escaping @MainActor () -> Date = { Date() }
+    ) {
+        self.now = now
+        retention = ClipboardRetention(rawValue: defaults.integer(forKey: Self.retentionKey)) ?? .noAgeLimit
+        let ids = defaults.stringArray(forKey: Self.exclusionsKey) ?? []
+        excludedBundleIDs = Set(ids.map(Self.normalizedID).filter { !$0.isEmpty })
         self.directory = directory
         self.defaults = defaults
         self.storedEnabled = defaults.bool(forKey: Self.enabledDefaultsKey)
@@ -30,15 +53,47 @@ public final class ClipboardStore {
         } else {
             history = ClipboardHistory()
         }
+        pruneExpired()
     }
 
     /// Off by default; the history is kept when it is turned off.
     public var isEnabled: Bool {
         get { storedEnabled }
         set {
+            guard newValue != storedEnabled else { return }
             storedEnabled = newValue
             defaults.set(newValue, forKey: Self.enabledDefaultsKey)
+            onCapturePolicyChange?()
         }
+    }
+
+    private static func normalizedID(_ id: String) -> String {
+        id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public func setExcluded(_ excluded: Bool, bundleID: String) {
+        let id = Self.normalizedID(bundleID)
+        guard !id.isEmpty, excludedBundleIDs.contains(id) != excluded else { return }
+        if excluded {
+            excludedBundleIDs.insert(id)
+        } else {
+            excludedBundleIDs.remove(id)
+        }
+        defaults.set(excludedBundleIDs.sorted(), forKey: Self.exclusionsKey)
+        onCapturePolicyChange?()
+    }
+
+    public func isExcluded(_ source: FrontApp?) -> Bool {
+        guard !excludedBundleIDs.isEmpty else { return false }
+        let id = Self.normalizedID(source?.bundleID ?? "")
+        return id.isEmpty || excludedBundleIDs.contains(id)
+    }
+
+    public func pruneExpired() {
+        guard retention != .noAgeLimit else { return }
+        var candidate = history
+        let removed = candidate.removeExpired(retention: retention, now: now())
+        if !removed.isEmpty { commit(candidate, removed: removed) }
     }
 
     private var historyURL: URL {
@@ -50,7 +105,8 @@ public final class ClipboardStore {
     }
 
     public func record(_ payload: ClipPayload, source: FrontApp?, at date: Date) {
-        guard isEnabled else { return }
+        guard isEnabled, !isExcluded(source) else { return }
+        var createdImage: String?
         let item: ClipItem
         switch payload {
         case .text(let text):
@@ -70,9 +126,9 @@ public final class ClipboardStore {
             guard png.count <= Self.maxImageBytes else { return }
             let name = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() + ".png"
             do {
-                try writeImageIfAbsent(png, name: name)
+                if try writeImageIfAbsent(png, name: name) { createdImage = name }
             } catch {
-                NSLog("Cut and Run: could not save clipboard image: \(error)")
+                NSLog("Cut and Run: could not save clipboard image")
                 return
             }
             item = ClipItem(
@@ -85,9 +141,10 @@ public final class ClipboardStore {
                 copiedAt: date
             )
         }
-        let evicted = history.insert(item)
-        deleteUnreferencedImages(of: evicted)
-        save()
+        var candidate = history
+        var removed = candidate.insert(item)
+        removed += candidate.removeExpired(retention: retention, now: now())
+        commit(candidate, removed: removed, createdImage: createdImage)
     }
 
     /// What pasting `item` puts on the pasteboard; nil when its image file is missing or unreadable.
@@ -105,24 +162,27 @@ public final class ClipboardStore {
 
     public func imageURL(for item: ClipItem) -> URL? {
         guard let name = item.imageFile else { return nil }
-        return imagesDirectory.appendingPathComponent(name)
+        return regularImage(named: name)
     }
 
     public func setPinned(_ pinned: Bool, id: UUID) {
-        history.setPinned(pinned, id: id)
-        save()
+        guard let item = history.items.first(where: { $0.id == id }), item.pinned != pinned else { return }
+        var candidate = history
+        candidate.setPinned(pinned, id: id)
+        let removed = candidate.removeExpired(retention: retention, now: now())
+        commit(candidate, removed: removed)
     }
 
     public func remove(id: UUID) {
-        guard let removed = history.remove(id: id) else { return }
-        deleteUnreferencedImages(of: [removed])
-        save()
+        var candidate = history
+        guard let removed = candidate.remove(id: id) else { return }
+        commit(candidate, removed: [removed])
     }
 
     public func clearUnpinned() {
-        let removed = history.removeUnpinned()
-        deleteUnreferencedImages(of: removed)
-        save()
+        var candidate = history
+        let removed = candidate.removeUnpinned()
+        if !removed.isEmpty { commit(candidate, removed: removed) }
     }
 
     // MARK: - Private
@@ -135,27 +195,55 @@ public final class ClipboardStore {
         )
     }
 
-    private func writeImageIfAbsent(_ png: Data, name: String) throws {
-        try createDirectory(imagesDirectory)
+    /// Inspect the directory entry itself, including dangling symlinks.
+    private func fileType(_ url: URL) -> mode_t? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return info.st_mode & S_IFMT
+    }
+
+    private func regularImage(named name: String) -> URL? {
+        guard name.utf8.count == 68, name.hasSuffix(".png"),
+              name.utf8.prefix(64).allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              fileType(imagesDirectory) == S_IFDIR else { return nil }
         let url = imagesDirectory.appendingPathComponent(name)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
-        try png.write(to: url, options: .atomic)
+        return fileType(url) == S_IFREG ? url : nil
     }
 
-    private func deleteUnreferencedImages(of removed: [ClipItem]) {
-        let referenced = Set(history.items.compactMap(\.imageFile))
-        for name in Set(removed.compactMap(\.imageFile)) where !referenced.contains(name) {
-            try? FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(name))
+    private func writeImageIfAbsent(_ png: Data, name: String) throws -> Bool {
+        if fileType(imagesDirectory) == nil { try createDirectory(imagesDirectory) }
+        guard fileType(imagesDirectory) == S_IFDIR else { throw CocoaError(.fileWriteUnknown) }
+        let url = imagesDirectory.appendingPathComponent(name)
+        if let type = fileType(url) {
+            guard type == S_IFREG else { throw CocoaError(.fileWriteUnknown) }
+            return false
         }
+        try png.write(to: url, options: .withoutOverwriting)
+        return true
     }
 
-    private func save() {
+    @discardableResult
+    private func commit(_ candidate: ClipboardHistory, removed: [ClipItem], createdImage: String? = nil) -> Bool {
         do {
             try createDirectory(directory)
-            let data = try JSONEncoder().encode(history)
-            try data.write(to: historyURL, options: .atomic)
+            try JSONEncoder().encode(candidate).write(to: historyURL, options: .atomic)
         } catch {
-            NSLog("Cut and Run: could not save clipboard history: \(error)")
+            if let createdImage { deleteUnreferencedImages([createdImage]) }
+            NSLog("Cut and Run: could not save clipboard history")
+            return false
+        }
+        history = candidate
+        deleteUnreferencedImages(Set(removed.filter { $0.kind == .image }.compactMap(\.imageFile)))
+        return true
+    }
+
+    private func deleteUnreferencedImages(_ names: Set<String>) {
+        guard !names.isEmpty else { return }
+        let referenced = Set(history.items.compactMap(\.imageFile))
+        for name in names.subtracting(referenced) {
+            if let url = regularImage(named: name) {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
     }
 }

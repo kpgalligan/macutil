@@ -43,6 +43,18 @@ struct SnippetEditorView: View {
                 .padding(.horizontal, 18)
                 .frame(height: Theme.clipNoticeHeight)
             }
+            let warnings = SnippetTemplate.unresolvedPlaceholders(in: editor.body)
+            if !warnings.isEmpty {
+                ScrollView {
+                    Text("These placeholders stay as literal text.\n" + warnings.joined(separator: "\n"))
+                        .font(.system(size: Theme.snippetCaptionFontSize))
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(height: 58)
+                .padding(.horizontal, 18)
+            }
             SnippetBodyEditor(
                 model: model,
                 text: editor.body,
