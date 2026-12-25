@@ -26,6 +26,32 @@ struct RootSearchTests {
         return []
     }
 
+    @Test func preferredOnlyReordersMatchesBehindAliases() {
+        let id = SearchResult.app(apps[4]).id
+        let prefs = LauncherPreferences(aliasOverrides: [SearchResult.app(apps[0]).id: "te"])
+        let root = RootSearch(apps: apps, commands: CommandCatalog.all, usage: .init(), preferences: prefs)
+        let results = sections(root.content(for: "te", files: files, now: now, preferredID: id)).flatMap(\.results)
+        #expect(results.prefix(3).map(\.title) == ["Calendar", "TextEdit", "Terminal"])
+        #expect(results.last?.kind == .file)
+        let unmatched = sections(root.content(for: "zzqx", files: [], now: now, preferredID: id))
+        #expect(!unmatched.flatMap(\.results).contains { $0.id == id })
+    }
+
+    @Test func hiddenAppsAndCommandsLeaveAliasesFavoritesAndSuggestions() {
+        let id = SearchResult.app(apps[4]).id
+        let command = CommandCatalog.askAI.id
+        var usage = UsageHistory()
+        usage.record(id: id, at: now)
+        let prefs = LauncherPreferences(aliasOverrides: [id: "ed"], favorites: [id, command], hiddenResultIDs: [id, command])
+        let root = RootSearch(apps: apps, commands: CommandCatalog.all, usage: usage, preferences: prefs)
+        for query in ["", "te", "ed", "ai", "zzqx"] {
+            let rows = sections(root.content(for: query, files: [], now: now, preferredID: id)).flatMap(\.results)
+            #expect(!rows.contains { $0.id == id || $0.id == command })
+        }
+        #expect(root.content(for: "2+2", files: [], now: now, preferredID: id) == .calculator(expression: "2+2", result: "4"))
+        #expect(sections(root.content(for: "https://example.com", files: [], now: now, preferredID: id)).first?.results.first?.id == "direct-url")
+    }
+
     @Test func emptyQueryShowsFirstAppsAndListedCommands() {
         let result = sections(search().content(for: "  ", files: [], now: now))
         #expect(result.map(\.title) == ["Suggestions", "Commands"])

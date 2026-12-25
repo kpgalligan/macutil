@@ -90,6 +90,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             systemShortcuts: SystemShortcutReader(),
             preferences: preferences,
             scripts: scripts,
+            loginItem: SystemLoginItem(),
+            usage: usage,
             openKeyboardSettings: {
                 NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
             }
@@ -103,6 +105,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             usage: usage,
             preferences: preferences
         )
+        usage.onReset = { [weak root] in root?.rankingDidReset() }
         scripts.onChange = { [weak root] in root?.updateScriptResults($0) }
         preferences.onChange = { [weak root] in root?.preferencesDidChange() }
         root.onAppsChanged = { [weak hotKeys] in hotKeys?.updateApps($0) }

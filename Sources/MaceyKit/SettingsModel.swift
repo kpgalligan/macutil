@@ -37,6 +37,8 @@ public final class SettingsModel {
         string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
     )!
 
+    private let loginItem: (any LoginItemControlling)?
+    let usage: UsageStore?
     let scripts: ScriptStore?
     public let preferences: LauncherPreferencesStore?
     public let hotKeys: HotKeySettings
@@ -76,8 +78,12 @@ public final class SettingsModel {
         defaults: UserDefaults = .standard,
         preferences: LauncherPreferencesStore? = nil,
         scripts: ScriptStore? = nil,
+        loginItem: (any LoginItemControlling)? = nil,
+        usage: UsageStore? = nil,
         openKeyboardSettings: @escaping @MainActor () -> Void = {}
     ) {
+        self.loginItem = loginItem
+        self.usage = usage
         self.preferences = preferences
         self.scripts = scripts
         self.hotKeys = hotKeys
@@ -93,6 +99,100 @@ public final class SettingsModel {
         hotKeys.onAppsChanged = { [weak self] in
             guard let self, let recording = self.recording, self.hotKeys.action(id: recording.id) == nil else { return }
             self.cancelRecording()
+        }
+    }
+
+    // MARK: Login
+
+    public private(set) var loginStatus: LoginItemStatus = .unknown
+    public private(set) var changingLogin = false
+    public private(set) var loginNotice: String?
+
+    public func setLoginEnabled(_ enabled: Bool) async {
+        guard let loginItem, !changingLogin else { return }
+        loginStatus = loginItem.status
+        guard enabled ? loginStatus == .notRegistered : (loginStatus == .enabled || loginStatus == .requiresApproval)
+        else { return }
+        changingLogin = true
+        loginNotice = nil
+        defer { changingLogin = false }
+        do {
+            try await loginItem.setEnabled(enabled)
+            loginStatus = loginItem.status
+            let expected = enabled ? loginStatus == .enabled || loginStatus == .requiresApproval : loginStatus == .notRegistered
+            if !expected { loginNotice = "Check the current status in System Settings > Login Items." }
+        } catch {
+            loginStatus = loginItem.status
+            loginNotice = "Could not update login items. Check System Settings and try again."
+        }
+    }
+
+    public func openLoginSettings() {
+        guard !changingLogin else { return }
+        loginItem?.openSettings()
+    }
+
+    // MARK: Configuration transfer
+
+    private(set) var pendingBackup: ConfigurationBackup?
+    public private(set) var backupNotice: String?
+    private(set) var restoreGeneration = 0
+
+    var pendingFallbacks: [CommandDescriptor] {
+        pendingBackup?.preferences.effectiveFallbacks(in: CommandCatalog.all) ?? []
+    }
+
+    var pendingWebSearchFirst: Bool { pendingFallbacks.first?.target == .webSearch }
+
+    func exportBackup(to url: URL) {
+        do {
+            guard let preferences else { throw ConfigurationBackup.Failure.store }
+            let backup = try ConfigurationBackup.snapshot(store: preferences, keys: hotKeys)
+            try backup.write(to: url, protecting: preferences.fileURL)
+            backupNotice = "Exported launcher settings."
+        } catch {
+            backupNotice = (error as? ConfigurationBackup.Failure)?.rawValue ?? "Check the destination and try again."
+        }
+    }
+
+    func previewBackup(from url: URL) {
+        cancelBackupRestore()
+        do {
+            guard let preferences, preferences.loadError == nil else { throw ConfigurationBackup.Failure.store }
+            pendingBackup = try ConfigurationBackup.read(from: url).validated(keys: hotKeys)
+        } catch {
+            backupNotice = (error as? ConfigurationBackup.Failure)?.rawValue ?? "Check the file and choose a valid JSON backup."
+        }
+    }
+
+    func cancelBackupRestore() {
+        pendingBackup = nil
+        backupNotice = nil
+    }
+
+    func confirmBackupRestore() {
+        guard let pendingBackup, let preferences else { return }
+        self.pendingBackup = nil
+        do {
+            try pendingBackup.restore(store: preferences, keys: hotKeys)
+            notices = [:]
+            pendingConflict = nil
+            restoreGeneration += 1
+            backupNotice = "Restored launcher settings and shortcuts."
+        } catch {
+            backupNotice = (error as? ConfigurationBackup.Failure)?.rawValue ?? "Could not save launcher settings. Check disk space and permissions."
+        }
+    }
+
+    public private(set) var rankingNotice: String?
+
+    public func resetRanking() {
+        do {
+            guard let usage else { throw ConfigurationBackup.Failure.store }
+            try usage.reset()
+            rankingNotice = "Cleared learned choices and recent use."
+        } catch {
+            rankingNotice = "Could not reset ranking. Check disk space and permissions."
         }
     }
 
@@ -313,6 +413,8 @@ public final class SettingsModel {
 
     /// Rereads what can change outside the window: the key, the permission, macOS's shortcuts and the model.
     public func reload() {
+        loginStatus = loginItem?.status ?? .unknown
+        loginNotice = nil
         hasAPIKey = keys.load() != nil
         accessibilityGranted = permission.isGranted
         systemBindings = systemShortcuts.enabledShortcuts()

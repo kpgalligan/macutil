@@ -5,6 +5,38 @@ import Testing
 struct UsageHistoryTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    @Test func legacyCountsAndRecencyStayIndependentOfQueryChoices() throws {
+        let legacy = Data(#"{"records":{"a":{"count":3,"lastUsed":0}}}"#.utf8)
+        var history = try JSONDecoder().decode(UsageHistory.self, from: legacy)
+        let original = history.boost(for: "a", now: now)
+        #expect(history.queryChoices.isEmpty)
+        history.record(id: "a", at: now, queryKey: "one")
+        #expect(history.preferredID(forKey: "one") == nil)
+        history.record(id: "b", at: now, queryKey: "two")
+        history.record(id: "a", at: now, queryKey: "one")
+        history.record(id: "a", at: now, queryKey: "one")
+        #expect(history.preferredID(forKey: "one") == "a")
+        #expect(history.queryChoices["one"]?.streak == 2)
+        #expect(history.records["a"]?.count == 6)
+        #expect(history.boost(for: "a", now: now) == original)
+        #expect(history.boost(for: "b", now: now) == 0)
+        history.record(id: "b", at: now, queryKey: "one")
+        #expect(history.preferredID(forKey: "one") == nil)
+        history.record(id: "b", at: now)
+        #expect(history.boost(for: "b", now: now) > 0)
+        #expect(try JSONDecoder().decode(UsageHistory.self, from: JSONEncoder().encode(history)) == history)
+    }
+
+    @Test func oldestChoicesEvictDeterministically() {
+        var history = UsageHistory()
+        for index in 0...256 {
+            history.record(id: "a", at: now, queryKey: String(index))
+        }
+        #expect(history.queryChoices.count == 256 && history.queryChoices["0"] == nil)
+        history.record(id: "a", at: now.addingTimeInterval(1), queryKey: "0")
+        #expect(history.queryChoices["1"] == nil && history.queryChoices.count == 256)
+    }
+
     @Test func unknownIdHasNoBoost() {
         #expect(UsageHistory().boost(for: "app:/Applications/Nope.app", now: now) == 0)
     }

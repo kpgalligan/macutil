@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import Foundation
 import MaceyCore
 @testable import MaceyKit
+import SwiftUI
 import Testing
 
 /// Counts loads; can refuse to save.
@@ -433,6 +434,8 @@ struct SettingsModelTests {
     let registrar = FakeRegistrar()
     let permission = FakePermission(granted: true)
     private let keys = CountingKeys()
+    private let login = FakeLoginItem()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private let systemShortcuts = FakeSystemShortcuts()
     let keyboardSettingsOpens = LauncherModelTests.Counter()
     let hotKeys: HotKeySettings
@@ -472,6 +475,9 @@ struct SettingsModelTests {
             keys: keys,
             systemShortcuts: systemShortcuts,
             defaults: defaults,
+            preferences: LauncherPreferencesStore(fileURL: directory.appendingPathComponent("support/launcher.json")),
+            loginItem: login,
+            usage: UsageStore(fileURL: directory.appendingPathComponent("usage.json")),
             openKeyboardSettings: { keyboardSettingsOpens.count += 1 }
         )
         hotKeys.refresh()
@@ -1003,7 +1009,137 @@ extension HotKeySettingsTests {
     }
 }
 
+@MainActor
+private final class FakeLoginItem: LoginItemControlling {
+    var status: LoginItemStatus = .notRegistered
+    var next: LoginItemStatus = .enabled
+    var fails = false
+    var changes: [Bool] = []
+    var opens = 0
+
+    func setEnabled(_ enabled: Bool) async throws {
+        changes.append(enabled)
+        status = next
+        if fails { throw CountingKeys.SaveError() }
+    }
+
+    func openSettings() { opens += 1 }
+}
+
 extension SettingsModelTests {
+    @Test func loginReadsActualStatusAndHandlesFailures() async {
+        model.reload()
+        #expect(login.changes.isEmpty && model.loginStatus == .notRegistered)
+        login.next = .requiresApproval
+        await model.setLoginEnabled(true)
+        #expect(model.loginStatus == .requiresApproval)
+        model.openLoginSettings()
+        #expect(login.opens == 1)
+        login.next = .notRegistered
+        await model.setLoginEnabled(false)
+        #expect(model.loginStatus == .notRegistered && login.changes == [true, false])
+        login.fails = true
+        login.next = .enabled
+        await model.setLoginEnabled(true)
+        #expect(model.loginStatus == .enabled && model.loginNotice != nil)
+        login.fails = false
+        await model.setLoginEnabled(false)
+        #expect(model.loginNotice != nil && !model.changingLogin)
+        for status in [LoginItemStatus.notFound, .unknown] {
+            login.status = status
+            model.reload()
+            await model.setLoginEnabled(true)
+            #expect(model.loginStatus == status && login.changes.count == 4)
+        }
+    }
+
+    @Test func resetRankingPublishesOnlyAfterWriting() throws {
+        let file = directory.appendingPathComponent("usage.json")
+        let usage = try #require(model.usage)
+        usage.record(id: "app:/Editor.app", query: "ed")
+        usage.record(id: "app:/Editor.app", query: "ed")
+        var resets = 0
+        usage.onReset = { resets += 1 }
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        model.resetRanking()
+        #expect(resets == 0 && usage.preferredID(for: "ed") != nil)
+        #expect(model.rankingNotice?.contains("Could not") == true)
+        try FileManager.default.removeItem(at: file)
+        model.resetRanking()
+        #expect(resets == 1 && usage.history == UsageHistory())
+        #expect(UsageStore(fileURL: file).history == UsageHistory())
+        #expect(model.rankingNotice?.contains("Cleared") == true)
+    }
+
+    @Test func isolatedSettingsLayout() {
+        model.reload()
+        let host = NSHostingController(rootView: SettingsView(model: model))
+        let size = NSSize(width: Theme.settingsWidth, height: Theme.settingsHeight)
+        for tab in [SettingsTab.general, .launcher] {
+            model.tab = tab
+            host.view.frame.size = size
+            host.view.layoutSubtreeIfNeeded()
+            #expect(host.view.fittingSize.width >= size.width)
+            #expect(host.view.fittingSize.height >= size.height)
+        }
+        #expect(login.changes.isEmpty && permission.requests == 0)
+    }
+
+    @Test func reviewCancelCloseAndRestoreExactlyReviewedFile() throws {
+        let store = try #require(model.preferences)
+        let file = directory.appendingPathComponent("backup.json")
+        try store.setHidden(true, for: CommandCatalog.askAI.id)
+        try store.setHidden(true, for: "macey.file-search")
+        model.exportBackup(to: file)
+        try store.setHidden(false, for: CommandCatalog.askAI.id)
+        model.previewBackup(from: file)
+        #expect(model.pendingWebSearchFirst && model.pendingFallbacks.map(\.title) == ["Search the Web"])
+        #expect(store.value.hiddenResultIDs.count == 1)
+        model.cancelBackupRestore()
+        #expect(model.pendingBackup == nil && !model.pendingWebSearchFirst)
+        model.previewBackup(from: file)
+        SettingsWindowController(model: model).windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(model.pendingBackup == nil)
+        model.previewBackup(from: file)
+        model.previewBackup(from: directory)
+        #expect(model.pendingBackup == nil && model.backupNotice != nil)
+        model.previewBackup(from: file)
+        try Data().write(to: file)
+        model.confirmBackupRestore()
+        #expect(model.restoreGeneration == 1 && model.pendingBackup == nil)
+        #expect(store.value.hiddenResultIDs.count == 2 && permission.requests == 0)
+        #expect(store.value.effectiveFallbacks(in: CommandCatalog.all).map(\.title) == ["Search the Web"])
+    }
+
+    @Test func restoredHiddenFallbacksMatchRootSearch() throws {
+        let store = try #require(model.preferences)
+        let file = directory.appendingPathComponent("backup.json")
+        try store.setHidden(true, for: CommandCatalog.askAI.id)
+        try store.setHidden(true, for: "macey.file-search")
+        model.exportBackup(to: file)
+        model.previewBackup(from: file)
+        model.confirmBackupRestore()
+        let search = RootSearch(apps: [], commands: CommandCatalog.all, usage: .init(), preferences: store.value)
+        guard case let .sections(sections) = search.content(for: "zzzz", files: [], now: Date()) else {
+            Issue.record("Expected fallback")
+            return
+        }
+        #expect(sections.flatMap(\.results).map(\.title) == ["Search the Web"])
+    }
+
+    @Test func explicitAndDefaultFallbackReviews() throws {
+        let store = try #require(model.preferences)
+        let url = directory.appendingPathComponent("backup.json")
+        for order in [[], ["macey.web-search"]] {
+            try store.setFallbackOrder(order)
+            model.exportBackup(to: url)
+            model.previewBackup(from: url)
+            #expect(model.pendingWebSearchFirst == !order.isEmpty)
+            #expect(model.pendingFallbacks.count == 3)
+        }
+    }
+
     @Test func appRecordingEndsOnTabChangeOrRemoval() {
         hotKeys.updateApps([alphaApp])
         model.configure(.app(alphaApp))

@@ -195,6 +195,7 @@ public final class LauncherModel {
             guard result.actions.contains(action) || top.alternateAction == action
                 || top.shortcuts.contains(where: { $0.action == action }) else { return }
         }
+        let rootQuery = top === root && action == result.actions.first && action.id != "fallback" ? root.query : nil
         actionsVisible = false
         preview = nil
         switch action.effect {
@@ -208,6 +209,9 @@ public final class LauncherModel {
             onDismiss?()
         case .pushScreen(let screen, let query):
             push(screen, query: query)
+            if let rootQuery, top !== root {
+                root.recordPrimary(result, query: rootQuery, usage: usage)
+            }
         case .screenCommand(let id):
             top.perform(command: id)
         case .dismissingCommand(let id):
@@ -218,8 +222,8 @@ public final class LauncherModel {
             onDismiss?()
         default:
             performer.perform(action.effect)
-            if result.id != SearchResult.calculatorID && result.kind != .url {
-                usage.record(id: result.id)
+            if let rootQuery {
+                root.recordPrimary(result, query: rootQuery, usage: usage)
             }
             onDismiss?()
         }

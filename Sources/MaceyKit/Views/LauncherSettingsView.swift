@@ -3,6 +3,8 @@ import SwiftUI
 
 struct LauncherSettingsView: View {
     let store: LauncherPreferencesStore
+    let model: SettingsModel
+    @State private var confirmReset = false
     @State private var filter = ""
     @State private var error: String?
 
@@ -22,12 +24,29 @@ struct LauncherSettingsView: View {
             if let notice = store.loadError ?? error {
                 Text(notice).font(.callout).foregroundStyle(.orange)
             }
-            TextField("Filter apps and commands", text: $filter)
+            HStack {
+                TextField("Filter apps and commands", text: $filter)
+                Button("Reset Ranking…") { confirmReset = true }
+            }
+            if let notice = model.rankingNotice { Text(notice).font(.callout) }
             List {
                 if filter.isEmpty {
+                    if !store.value.hiddenResultIDs.isEmpty {
+                        Section("Hidden results") {
+                            // A result can appear in several sections of the same SwiftUI List.
+                            ForEach(store.value.hiddenResultIDs.map { ("hidden:" + $0, $0) }, id: \.0) { _, id in
+                                HStack {
+                                    Text(targets.first { $0.id == id }?.title ?? id)
+                                        .lineLimit(2).truncationMode(.middle)
+                                    Spacer()
+                                    visibilityButton(id)
+                                }
+                            }
+                        }
+                    }
                     Section("Favorites") {
                         if favorites.isEmpty { Text("Use the star to pin a result.").foregroundStyle(.secondary) }
-                        ForEach(favorites, id: \.self) { id in
+                        ForEach(favorites.map { ("favorite:" + $0, $0) }, id: \.0) { _, id in
                             let title = targets.first { $0.id == id }?.title
                                 ?? store.value.quicklinks.first { $0.resultID == id }?.name
                             HStack {
@@ -47,9 +66,15 @@ struct LauncherSettingsView: View {
                     }
                     Section("Fallbacks for unmatched searches") {
                         let fallbacks = store.value.fallbacks(in: CommandCatalog.all)
-                        ForEach(fallbacks) { command in
+                        if store.value.effectiveFallbacks(in: CommandCatalog.all).first?.target == .webSearch {
+                            Text(BackupSettingsView.webWarning).font(.callout).foregroundStyle(.orange)
+                        }
+                        ForEach(fallbacks.map { ("fallback:" + $0.id, $0) }, id: \.0) { _, command in
                             HStack {
                                 Text(command.title)
+                                if store.value.hiddenResultIDs.contains(command.id) {
+                                    Text("Hidden").foregroundStyle(.secondary)
+                                }
                                 Spacer()
                                 orderButtons(command.id, ids: fallbacks.map(\.id), save: store.setFallbackOrder)
                             }
@@ -69,12 +94,15 @@ struct LauncherSettingsView: View {
                                 }
                             }
                             Spacer()
+                            visibilityButton(target.id)
+                                .fixedSize()
                             AliasEditor(
                                 alias: store.value.alias(for: target.id, default: inherited) ?? "",
                                 modified: store.value.aliasOverrides[target.id] != nil
                             ) { alias in
                                 apply { try store.saveAlias(alias, for: target.id) }
                             }
+                            .fixedSize()
                         }
                     }
                 }
@@ -82,6 +110,19 @@ struct LauncherSettingsView: View {
             .buttonStyle(.borderless)
         }
         .padding()
+        .alert("Reset ranking?", isPresented: $confirmReset) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset Ranking", role: .destructive) { model.resetRanking() }
+        } message: {
+            Text("Clear learned choices, launch counts and recent suggestions. Your favorites and hidden results stay saved.")
+        }
+    }
+
+    private func visibilityButton(_ id: String) -> some View {
+        let hidden = store.value.hiddenResultIDs.contains(id)
+        return Button(hidden ? "Show" : "Hide") {
+            apply { try store.setHidden(!hidden, for: id) }
+        }
     }
 
     private func matchesFilter(_ target: HotKeyAction) -> Bool {

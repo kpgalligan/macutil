@@ -121,19 +121,44 @@ public final class RootScreenModel: ScreenModel {
         )
     }
 
+    public func rankingDidReset() {
+        let previousID = selectedResult?.id
+        recompute()
+        if explicitlySelected, let index = flatResults.firstIndex(where: { $0.id == previousID }) {
+            selection = index
+        } else {
+            explicitlySelected = false
+            selection = 0
+        }
+    }
+
+    func recordPrimary(_ result: SearchResult, query: String, usage: UsageStore) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.kind == .quicklink && !search.canLearn(result) {
+            usage.record(id: result.id)
+        } else if search.canLearn(result) {
+            let alias = result.alias?.lowercased() == trimmed.lowercased()
+            usage.record(id: result.id, query: alias ? nil : trimmed)
+        }
+    }
+
     private func recompute() {
-        content = search.content(for: storedQuery, files: fileEntries, now: evaluationDate)
+        content = search.content(for: storedQuery, files: fileEntries, now: evaluationDate,
+                                 preferredID: usage.preferredID(for: storedQuery))
     }
 
     private func recomputeKeepingSelection(catalogChanged: Bool = false) {
         let previousID = selectedResult?.id
         recompute()
         let trimmed = storedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if catalogChanged && !explicitlySelected && (trimmed.isEmpty || flatResults.first?.alias == trimmed) {
+        let first = flatResults.first
+        if catalogChanged && !explicitlySelected && (trimmed.isEmpty || first?.alias == trimmed
+            || first?.id == usage.preferredID(for: storedQuery)) {
             selection = 0
         } else if let previousID, let index = flatResults.firstIndex(where: { $0.id == previousID }) {
             selection = index
         } else {
+            explicitlySelected = false
             selection = 0
         }
     }

@@ -66,12 +66,25 @@ public struct RootSearch: Sendable {
     }
 
     private var candidates: [SearchResult] {
-        commands.filter(\.listedInRoot).map { .command($0, preferences: preferences) }
-            + apps.map { .app($0, preferences: preferences) }
+        let hidden = Set(preferences.hiddenResultIDs)
+        return commands.filter { $0.listedInRoot && !hidden.contains($0.id) }
+            .map { .command($0, preferences: preferences) }
+            + apps.filter { !hidden.contains(HotKeyAction.app($0).id) }.map { .app($0, preferences: preferences) }
             + preferences.quicklinks.compactMap { .quicklink($0, argument: nil) }
     }
 
-    public func content(for query: String, files: [FileEntry], now: Date) -> RootContent {
+    public func canLearn(_ result: SearchResult) -> Bool {
+        switch result.kind {
+        case .app: return apps.contains { HotKeyAction.app($0).id == result.id }
+        case .command: return CommandCatalog.all.contains { $0.listedInRoot && $0.id == result.id }
+        case .quicklink: return preferences.quicklinks.contains { $0.resultID == result.id && !$0.isTemplate }
+        case .file, .url: return false
+        }
+    }
+
+    public func content(
+        for query: String, files: [FileEntry], now: Date, preferredID: String? = nil
+    ) -> RootContent {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .sections(emptyQuerySections()) }
         var rows: [SearchResult] = []
@@ -102,6 +115,12 @@ public struct RootSearch: Sendable {
             return lhs.result.title.localizedCaseInsensitiveCompare(rhs.result.title) == .orderedAscending
         }
 
+        if let preferredID, let index = scored.firstIndex(where: {
+            $0.result.id == preferredID && canLearn($0.result)
+        }) {
+            let preferred = scored.remove(at: index)
+            scored.insert(preferred, at: 0)
+        }
         let matched = aliasHits + scored.map(\.result)
         var seen = Set(rows.map(\.id))
         rows += matched.filter { seen.insert($0.id).inserted }
@@ -117,7 +136,7 @@ public struct RootSearch: Sendable {
             sections.append(ResultSection(title: "Results", results: Array(rows.prefix(Self.resultLimit))))
         }
         if matched.isEmpty {
-            let fallbacks = preferences.fallbacks(in: commands).map { SearchResult.fallback($0, query: trimmed) }
+            let fallbacks = preferences.effectiveFallbacks(in: commands).map { SearchResult.fallback($0, query: trimmed) }
             if !fallbacks.isEmpty {
                 sections.append(ResultSection(title: "Use \"\(trimmed)\" with", results: fallbacks))
             }

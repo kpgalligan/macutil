@@ -10,7 +10,7 @@ public final class LauncherPreferencesStore {
         var errorDescription: String? { message }
     }
 
-    private let fileURL: URL
+    let fileURL: URL
     public private(set) var value = LauncherPreferences()
     public private(set) var apps: [AppEntry] = []
     public private(set) var loadError: String?
@@ -22,6 +22,7 @@ public final class LauncherPreferencesStore {
             var loaded = try JSONDecoder().decode(LauncherPreferences.self, from: Data(contentsOf: fileURL))
             loaded.favorites = Self.unique(loaded.favorites)
             loaded.fallbackOrder = Self.unique(loaded.fallbackOrder)
+            loaded.hiddenResultIDs = Self.unique(loaded.hiddenResultIDs)
             guard Set(loaded.quicklinks.map(\.id)).count == loaded.quicklinks.count else {
                 throw ValidationError(message: "Duplicate Quicklink identifiers.")
             }
@@ -97,12 +98,26 @@ public final class LauncherPreferencesStore {
         try change { $0.fallbackOrder = Self.unique(ids) }
     }
 
+    public func setHidden(_ hidden: Bool, for id: String) throws {
+        guard HotKeyAction.command(id: id)?.target != nil || ConfigurationBackup.appAction(id) != nil else {
+            throw ValidationError(message: "Unknown app or command.")
+        }
+        guard value.hiddenResultIDs.contains(id) != hidden else { return }
+        try change {
+            if hidden {
+                $0.hiddenResultIDs.append(id)
+            } else {
+                $0.hiddenResultIDs.removeAll { $0 == id }
+            }
+        }
+    }
+
     private static func unique(_ ids: [String]) -> [String] {
         var seen = Set<String>()
         return ids.filter { seen.insert($0).inserted }
     }
 
-    private nonisolated static func normalize(_ alias: String) -> String {
+    nonisolated static func normalize(_ alias: String) -> String {
         alias.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
@@ -122,11 +137,16 @@ public final class LauncherPreferencesStore {
     }
 
     private func change(_ edit: (inout LauncherPreferences) -> Void) throws {
-        if let loadError { throw ValidationError(message: loadError) }
         var updated = value
         edit(&updated)
+        try replace(with: updated) {}
+    }
+
+    func replace(with updated: LauncherPreferences, beforePublish: () -> Void) throws {
+        if let loadError { throw ValidationError(message: loadError) }
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(updated).write(to: fileURL, options: .atomic)
+        beforePublish()
         value = updated
         onChange?()
     }

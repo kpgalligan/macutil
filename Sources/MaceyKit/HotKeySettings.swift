@@ -39,6 +39,7 @@ public final class HotKeySettings {
 
     private struct Registration {
         let hotKey: HotKey
+        let identity: UUID
         let token: AnyObject
     }
 
@@ -79,9 +80,8 @@ public final class HotKeySettings {
             let path = String(key.dropFirst(prefix.count))
             let url = URL(fileURLWithPath: path, isDirectory: true)
             let action = HotKeyAction.app(AppEntry(name: url.deletingPathExtension().lastPathComponent, url: url))
-            guard action.defaultsKey == key, case .custom(let key) = Self.storedValue(for: action, in: defaults)
-            else { continue }
-            stored[action] = .custom(key)
+            guard action.defaultsKey == key else { continue }
+            stored[action] = Self.storedValue(for: action, in: defaults)
         }
         resolve()
     }
@@ -202,6 +202,97 @@ public final class HotKeySettings {
         return .assigned
     }
 
+    // MARK: - Configuration transfer
+
+    func backupKeys() -> (custom: [ConfigurationBackup.Binding], removed: [String]) {
+        var custom: [ConfigurationBackup.Binding] = []
+        var removed: [String] = []
+        for action in stored.keys.sorted(by: { $0.id < $1.id }) {
+            switch stored[action] {
+            case .custom(let key):
+                custom.append(.init(id: action.id, keyLabel: key.keyLabel,
+                                    keyCode: key.keyCode, modifiers: key.modifiers.rawValue))
+            case .removed: removed.append(action.id)
+            case nil: break
+            }
+        }
+        return (custom, removed)
+    }
+
+    func restoreKey(for binding: ConfigurationBackup.Binding) throws -> HotKey {
+        let modifiers = HotKey.Modifiers(rawValue: binding.modifiers)
+        let allowed: HotKey.Modifiers = [.shift, .command, .option, .control]
+        let label = binding.keyLabel
+        guard binding.keyCode <= 127, modifiers.isSubset(of: allowed),
+              !modifiers.isDisjoint(with: [.command, .option, .control]),
+              label.count <= 64, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              label.unicodeScalars.allSatisfy({ scalar in
+                  switch scalar.properties.generalCategory {
+                  case .control, .format, .unassigned, .privateUse, .surrogate, .lineSeparator, .paragraphSeparator:
+                      return false
+                  default: return true
+                  }
+              })
+        else { throw ConfigurationBackup.Failure.shortcuts }
+        return HotKey.recorded(keyCode: UInt16(binding.keyCode), characters: character(binding.keyCode),
+                               modifiers: modifiers)
+            ?? HotKey(keyCode: binding.keyCode, modifiers: modifiers, keyLabel: "Key code \(binding.keyCode)")
+    }
+
+    private func replacement(_ backup: ConfigurationBackup) throws -> [HotKeyAction: Stored] {
+        var updated: [HotKeyAction: Stored] = [:]
+        var physical = Set<HotKey>()
+        for binding in backup.hotKeys {
+            let key = try restoreKey(for: binding)
+            guard let action = ConfigurationBackup.action(binding.id), updated[action] == nil,
+                  physical.insert(key).inserted else { throw ConfigurationBackup.Failure.shortcuts }
+            updated[action] = .custom(key)
+        }
+        for id in backup.removedHotKeys {
+            guard let action = ConfigurationBackup.action(id), updated[action] == nil else {
+                throw ConfigurationBackup.Failure.shortcuts
+            }
+            updated[action] = .removed
+        }
+        if updated[.launcher] == nil, let key = defaultHotKey(for: .launcher), physical.contains(key) {
+            throw ConfigurationBackup.Failure.shortcuts
+        }
+        return updated
+    }
+
+    func validateRestore(_ backup: ConfigurationBackup) throws {
+        _ = try replacement(backup)
+    }
+
+    func prepareRestore(_ backup: ConfigurationBackup) throws -> @MainActor () -> Void {
+        guard !isSuspended else { throw ConfigurationBackup.Failure.recording }
+        let updated = try replacement(backup)
+        let resolved = resolve(updated)
+        let retainedUnavailable = unavailable.filter { resolved[$0] == hotKeys[$0] }
+        var staged: [HotKeyAction: Registration] = [:]
+        for action in HotKeyAction.allCases + appActions where !retainedUnavailable.contains(action) {
+            guard let key = resolved[action] else { continue }
+            guard let registration = registrations.values.first(where: { $0.hotKey == key }) ?? registerKey(key)
+            else { throw ConfigurationBackup.Failure.refused }
+            staged[action] = registration
+        }
+        return {
+            for action in self.stored.keys where updated[action] == nil {
+                self.defaults.removeObject(forKey: action.defaultsKey)
+            }
+            for (action, value) in updated {
+                switch value {
+                case .custom(let key): self.defaults.set(key.defaultsValue, forKey: action.defaultsKey)
+                case .removed: self.defaults.set([String: Any](), forKey: action.defaultsKey)
+                }
+            }
+            self.stored = updated
+            self.registrations = staged
+            self.hotKeys = resolved
+            self.unavailable = retainedUnavailable
+        }
+    }
+
     // MARK: - Private
 
     private func labeled(_ hotKey: HotKey) -> HotKey {
@@ -210,19 +301,25 @@ public final class HotKeySettings {
 
     @discardableResult
     private func activate(_ hotKey: HotKey, for action: HotKeyAction) -> Bool {
-        let token = register(WindowHotKeyBinding(hotKey)) { [weak self] in
-            guard let self, self.registrations[action]?.hotKey == hotKey,
-                  let current = self.action(id: action.id) else { return }
-            self.onFire?(current)
-        }
-        guard let token else {
+        guard let registration = registerKey(hotKey) else {
             registrations[action] = nil
             unavailable.insert(action)
             return false
         }
-        registrations[action] = Registration(hotKey: hotKey, token: token)
+        registrations[action] = registration
         unavailable.remove(action)
         return true
+    }
+
+    private func registerKey(_ hotKey: HotKey) -> Registration? {
+        let identity = UUID()
+        let token = register(WindowHotKeyBinding(hotKey)) { [weak self] in
+            guard let self,
+                  let action = self.registrations.first(where: { $0.value.identity == identity })?.key,
+                  self.hotKeys[action] == hotKey, let current = self.action(id: action.id) else { return }
+            self.onFire?(current)
+        }
+        return token.map { Registration(hotKey: hotKey, identity: identity, token: $0) }
     }
 
     /// Stores only a difference from the default.
@@ -243,6 +340,15 @@ public final class HotKeySettings {
     /// Works out the keys in effect: the launcher's, then recorded keys, then defaults. An action whose
     /// key is already taken gets none.
     private func resolve() {
+        let resolved = resolve(stored)
+        let active = Set(appActions)
+        unavailable = unavailable.filter {
+            ($0.appURL == nil || active.contains($0)) && resolved[$0] != nil && resolved[$0] == hotKeys[$0]
+        }
+        hotKeys = resolved
+    }
+
+    private func resolve(_ stored: [HotKeyAction: Stored]) -> [HotKeyAction: HotKey] {
         var resolved: [HotKeyAction: HotKey] = [:]
         var taken: Set<HotKey> = []
         func give(_ hotKey: HotKey?, to action: HotKeyAction) {
@@ -264,10 +370,7 @@ public final class HotKeySettings {
             give(defaultHotKey(for: action), to: action)
         }
 
-        unavailable = unavailable.filter {
-            ($0.appURL == nil || active.contains($0)) && resolved[$0] != nil && resolved[$0] == hotKeys[$0]
-        }
-        hotKeys = resolved
+        return resolved
     }
 
     /// nil when the value is absent or malformed; an empty dictionary means the hotkey was removed.

@@ -8,6 +8,21 @@ struct LauncherPreferencesStoreTests {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())/launcher.json")
     let app = "app:/Applications/Editor.app"
 
+    @Test func legacyVisibilityPersistsAndFailedWriteDoesNotPublish() throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"aliasOverrides":{},"favorites":[],"fallbackOrder":[],"quicklinks":[]}"#.utf8).write(to: file)
+        let store = LauncherPreferencesStore(fileURL: file)
+        #expect(store.value.hiddenResultIDs.isEmpty)
+        try store.setHidden(true, for: app)
+        try store.setHidden(true, for: app)
+        #expect(LauncherPreferencesStore(fileURL: file).value.hiddenResultIDs == [app])
+        try store.setHidden(false, for: app)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) { try store.setHidden(true, for: app) }
+        #expect(store.value.hiddenResultIDs.isEmpty)
+    }
+
     @Test func aliasesConflictAndRestoreWithoutLosingThePreviousValue() throws {
         let store = LauncherPreferencesStore(fileURL: file)
         let command = CommandCatalog.askAI

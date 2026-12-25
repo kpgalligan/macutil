@@ -17,11 +17,13 @@ struct SettingsView: View {
                 .tabItem { Text("General") }
                 .tag(SettingsTab.general)
             if let preferences = model.preferences {
-                LauncherSettingsView(store: preferences)
+                LauncherSettingsView(store: preferences, model: model)
+                    .id(model.restoreGeneration)
                     .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
                     .tabItem { Text("Launcher") }
                     .tag(SettingsTab.launcher)
                 QuicklinksSettingsView(store: preferences)
+                    .id(model.restoreGeneration)
                     .frame(width: Theme.settingsWidth, height: Theme.settingsHeight)
                     .tabItem { Text("Quicklinks") }
                     .tag(SettingsTab.quicklinks)
@@ -45,6 +47,31 @@ struct SettingsView: View {
     private var general: some View {
         @Bindable var model = model
         return Form {
+            Section("Login") {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { model.loginStatus == .enabled },
+                    set: { enabled in Task { await model.setLoginEnabled(enabled) } }
+                ))
+                .disabled(model.loginStatus != .notRegistered && model.loginStatus != .enabled)
+                switch model.loginStatus {
+                case .requiresApproval:
+                    caption("Approve Cut and Run in Login Items to start automatically.")
+                    HStack {
+                        Button("Open Login Items") { model.openLoginSettings() }
+                        Button("Unregister") { Task { await model.setLoginEnabled(false) } }
+                    }
+                case .notFound:
+                    caption("macOS cannot find the app. Reinstall Cut and Run and try again.")
+                case .unknown:
+                    caption("Login status is unavailable. Check System Settings > Login Items.")
+                case .enabled, .notRegistered: EmptyView()
+                }
+                if let notice = model.loginNotice { caption(notice) }
+            }
+            .disabled(model.changingLogin)
+            if model.preferences != nil {
+                BackupSettingsView(model: model)
+            }
             Section("Features") {
                 Toggle("Clipboard History", isOn: $model.clipboardEnabled)
                 Toggle("Snippet keyword expansion", isOn: $model.snippetExpansionEnabled)

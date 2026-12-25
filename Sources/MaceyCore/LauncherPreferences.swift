@@ -5,17 +5,33 @@ public struct LauncherPreferences: Codable, Equatable, Sendable {
     public var favorites: [String]
     public var fallbackOrder: [String]
     public var quicklinks: [Quicklink]
+    public var hiddenResultIDs: [String]
 
     public init(
         aliasOverrides: [String: String] = [:],
         favorites: [String] = [],
         fallbackOrder: [String] = [],
-        quicklinks: [Quicklink] = []
+        quicklinks: [Quicklink] = [],
+        hiddenResultIDs: [String] = []
     ) {
         self.aliasOverrides = aliasOverrides
         self.favorites = favorites
         self.fallbackOrder = fallbackOrder
         self.quicklinks = quicklinks
+        self.hiddenResultIDs = hiddenResultIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        aliasOverrides = try data.decode([String: String].self, forKey: .aliasOverrides)
+        favorites = try data.decode([String].self, forKey: .favorites)
+        fallbackOrder = try data.decode([String].self, forKey: .fallbackOrder)
+        quicklinks = try data.decode([Quicklink].self, forKey: .quicklinks)
+        hiddenResultIDs = try data.decodeIfPresent([String].self, forKey: .hiddenResultIDs) ?? []
+    }
+
+    public func effectiveFallbacks(in commands: [CommandDescriptor]) -> [CommandDescriptor] {
+        fallbacks(in: commands).filter { !hiddenResultIDs.contains($0.id) }
     }
 
     public func alias(for id: String, default inherited: String? = nil) -> String? {

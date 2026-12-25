@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import MaceyCore
 
@@ -178,6 +179,7 @@ public final class UsageStore {
 
     private let fileURL: URL
     public private(set) var history: UsageHistory
+    public var onReset: (@MainActor () -> Void)?
 
     public init(fileURL: URL = UsageStore.defaultURL) {
         self.fileURL = fileURL
@@ -189,17 +191,38 @@ public final class UsageStore {
         }
     }
 
-    public func record(id: String) {
-        history.record(id: id, at: Date())
+    private static func queryKey(_ query: String) -> String? {
+        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+        guard (2...12).contains(normalized.count), normalized.allSatisfy(\.isLetter) else { return nil }
+        return Data(SHA256.hash(data: Data(normalized.utf8))).base64EncodedString()
+    }
+
+    public func preferredID(for query: String) -> String? {
+        Self.queryKey(query).flatMap { history.preferredID(forKey: $0) }
+    }
+
+    public func record(id: String, query: String? = nil) {
+        history.record(id: id, at: Date(), queryKey: query.flatMap(Self.queryKey))
         do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            let data = try JSONEncoder().encode(history)
-            try data.write(to: fileURL, options: .atomic)
+            try save(history)
         } catch {
-            NSLog("Cut and Run: could not save usage history: \(error)")
+            NSLog("Cut and Run: could not save usage history.")
         }
+    }
+
+    public func reset() throws {
+        let empty = UsageHistory()
+        try save(empty)
+        history = empty
+        onReset?()
+    }
+
+    private func save(_ value: UsageHistory) throws {
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(value).write(to: fileURL, options: .atomic)
     }
 }

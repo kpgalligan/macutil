@@ -127,6 +127,31 @@ struct RootScreenModelTests {
 }
 
 extension RootScreenModelTests {
+    @Test func learnedChoiceWinsLateScanAndResetKeepsPendingFiles() async throws {
+        for explicit in [false, true] {
+            let usage = UsageStore(fileURL: fixture.usageURL)
+            let id = "app:\(fixture.appURL("Alpha").path)"
+            usage.record(id: id, query: "al")
+            usage.record(id: id, query: "al")
+            let model = RootScreenModel(indexer: .init(roots: [fixture.appsRoot]), catalog: CommandCatalog.all,
+                                        files: StubFiles(entries: files), usage: usage)
+            usage.onReset = { [weak model] in model?.rankingDidReset() }
+            model.query = "al"
+            let first = try #require(model.selectedResult)
+            if explicit { model.select(0) }
+            await model.refreshApps()
+            #expect(model.flatResults.first?.id == id)
+            #expect(model.selectedResult?.id == (explicit ? first.id : id))
+            model.query = "zzqx"
+            let lookup = try #require(model.fileLookup)
+            try usage.reset()
+            #expect(model.fileLookup == lookup)
+            await lookup.value
+            #expect(model.selectedResult?.id == CommandCatalog.askAI.id)
+            #expect(model.flatResults.first?.kind == .file)
+        }
+    }
+
     @Test func savedAliasWinsLateScanUnlessSelectionWasExplicit() async throws {
         let prefs = LauncherPreferencesStore(fileURL: fixture.base.appendingPathComponent("launcher.json"))
         let appID = "app:\(fixture.appURL("Alpha").path)"

@@ -89,6 +89,67 @@ struct LauncherModelTests {
         await root.fileLookup?.value
     }
 
+    @Test func contextualChoicesPersistAndResetSelection() async throws {
+        let fixture = try Fixture(apps: ["Terminal", "TextEdit"])
+        let usage = UsageStore(fileURL: fixture.usageURL)
+        let root = RootScreenModel(indexer: .init(roots: [fixture.appsRoot]), catalog: [], files: StubFiles(), usage: usage)
+        usage.onReset = { [weak root] in root?.rankingDidReset() }
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { _, _ in nil }
+        await root.refreshApps()
+        for explicit in [false, true] {
+            for query in ["te", "  TÉ "] {
+                launcher.query = query
+                #expect(root.flatResults.map(\.title) == ["Terminal", "TextEdit"])
+                root.select(1)
+                launcher.performPrimary()
+            }
+            let reloaded = UsageStore(fileURL: fixture.usageURL)
+            #expect(reloaded.preferredID(for: "TE") == "app:\(fixture.appURL("TextEdit").path)")
+            #expect(reloaded.preferredID(for: "t") == nil)
+            #expect(reloaded.history.queryChoices.keys.allSatisfy { Data(base64Encoded: $0)?.count == 32 })
+            let bytes = try String(contentsOf: fixture.usageURL, encoding: .utf8)
+            #expect(!bytes.contains("\"te\"") && !bytes.contains("TÉ"))
+            launcher.query = "t"
+            #expect(root.selectedResult?.title == "Terminal")
+            launcher.query = "te"
+            #expect(root.selectedResult?.title == "TextEdit")
+            if explicit { root.select(0) }
+            try usage.reset()
+            #expect(root.flatResults.map(\.title) == ["Terminal", "TextEdit"])
+            #expect(root.selection == (explicit ? 1 : 0))
+            launcher.performPrimary()
+            #expect(performer.effects.last == .open(fixture.appURL(explicit ? "TextEdit" : "Terminal")))
+            try usage.reset()
+            launcher.query = ""
+        }
+    }
+
+    @Test func onlySuccessfulPrimaryRootActionsLearn() async throws {
+        let store = LauncherPreferencesStore(fileURL: fixture.base.appendingPathComponent("launcher.json"))
+        try store.saveAlias("al", for: "app:\(fixture.appURL("Alpha").path)")
+        let root = RootScreenModel(indexer: .init(roots: [fixture.appsRoot]), catalog: CommandCatalog.all,
+                                   files: StubFiles(), usage: usage, preferences: store)
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { _, _ in nil }
+        await root.refreshApps()
+        launcher.query = "al"
+        launcher.performPrimary()
+        #expect(usage.history.queryChoices.isEmpty && usage.history.records.count == 1)
+        launcher.query = "Ask"
+        launcher.performPrimary()
+        #expect(usage.history.records.count == 1)
+        launcher.query = "zzqx"
+        launcher.performPrimary()
+        #expect(usage.history.records.count == 1)
+        launcher.query = "Alpha"
+        let row = try #require(root.selectedResult)
+        launcher.perform(row.actions[2], on: row)
+        #expect(usage.history.queryChoices.isEmpty && usage.history.records[row.id]?.count == 1)
+        for query in ["a", "ab1", "a b", "abcdefghijklm", "/tmp", "token@example.com"] {
+            usage.record(id: row.id, query: query)
+        }
+        #expect(usage.history.queryChoices.isEmpty)
+    }
+
     @Test func secondaryActionByKeyboardLeavesScreenSelection() async throws {
         await selectAlpha()
         let result = try #require(model.top.selectedResult)
@@ -199,6 +260,34 @@ struct LauncherModelTests {
         #expect(performer.effects == [.configureHotKey(row.id), .system(.lockScreen)])
         #expect(usage.history.records[row.id]?.count == 1)
         #expect(dismissals == 2)
+    }
+
+    @Test func successfulCommandPushLearnsOnlyThePrimaryRootQuery() {
+        model.query = "Files"
+        for _ in 0..<2 {
+            model.performPrimary()
+            #expect(model.topScreenID == .fileSearch)
+            model.pop()
+        }
+        #expect(usage.preferredID(for: "Files") == "macey.file-search")
+        let learned = usage.history
+
+        model.query = "zzqx"
+        model.performPrimary()
+        #expect(model.topScreenID == .fileSearch && model.top.query == "zzqx")
+        #expect(usage.history == learned)
+        model.pop()
+
+        let launcher = LauncherModel(root: root, performer: performer, usage: usage) { screen, query in
+            guard screen == .askAI else { return nil }
+            let fake = ChangingScreen()
+            fake.query = query
+            return fake
+        }
+        launcher.query = "Files"
+        launcher.handleTab()
+        #expect(launcher.topScreenID == .askAI && launcher.top.query == "Files")
+        #expect(usage.history == learned)
     }
 
     @Test func pushScreenFromFallbackCarriesQuery() {
