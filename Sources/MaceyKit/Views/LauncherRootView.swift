@@ -80,6 +80,10 @@ struct LauncherRootView: View {
                 },
                 onActivate: { index in activate(index) { fileScreen.select(index) } }
             )
+        } else if let scripts = model.top as? ScriptListScreenModel {
+            ScriptListView(model: model, screen: scripts)
+        } else if let input = model.top as? ScriptInputScreenModel {
+            ScriptInputView(screen: input)
         } else if let askScreen = model.top as? AskAIScreenModel {
             AskAIView(model: model, screen: askScreen)
         } else if let clipScreen = model.top as? ClipboardScreenModel {

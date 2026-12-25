@@ -131,6 +131,14 @@ struct SearchTextField: NSViewRepresentable {
             model.inputText = field.stringValue
         }
 
+        func handleNewline(event: NSEvent?) -> Bool {
+            if model.topScreenID == .scriptInput, let event, event.type == .keyDown, event.isARepeat {
+                return true
+            }
+            model.performPrimary()
+            return true
+        }
+
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.moveUp(_:)):
@@ -138,7 +146,7 @@ struct SearchTextField: NSViewRepresentable {
             case #selector(NSResponder.moveDown(_:)):
                 model.moveSelection(by: 1)
             case #selector(NSResponder.insertNewline(_:)):
-                model.performPrimary()
+                return handleNewline(event: NSApp.currentEvent)
             case #selector(NSResponder.cancelOperation(_:)):
                 model.escape()
             case #selector(NSResponder.insertTab(_:)):

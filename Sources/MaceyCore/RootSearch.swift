@@ -15,15 +15,17 @@ public struct RootSearch: Sendable {
     public let usage: UsageHistory
 
     public let preferences: LauncherPreferences
+    public let scriptResults: [SearchResult]
 
     public init(
         apps: [AppEntry], commands: [CommandDescriptor], usage: UsageHistory,
-        preferences: LauncherPreferences = .init()
+        preferences: LauncherPreferences = .init(), scriptResults: [SearchResult] = []
     ) {
         self.apps = apps
         self.commands = commands
         self.usage = usage
         self.preferences = preferences
+        self.scriptResults = scriptResults
     }
 
     /// Dotted filenames and bare domains can look identical. Keep local search for both.
@@ -88,7 +90,7 @@ public struct RootSearch: Sendable {
         let lowered = trimmed.lowercased()
         var aliasHits: [SearchResult] = []
         var scored: [(result: SearchResult, score: Int)] = []
-        for result in candidates {
+        for result in candidates + scriptResults {
             if result.alias?.lowercased() == lowered {
                 aliasHits.append(result)
             } else if let score = FuzzyMatcher.score(query: trimmed, candidate: result.title) {

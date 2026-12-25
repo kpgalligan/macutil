@@ -176,8 +176,21 @@ public enum CommandCatalog {
         )
     }
 
+    public static let scriptCommands = CommandDescriptor(
+        id: ScreenID.scriptCommands.rawValue,
+        title: "Script Commands",
+        subtitle: "Browse local shell scripts",
+        alias: nil,
+        symbol: "terminal",
+        tintHex: "#5b6472",
+        target: .screen(.scriptCommands),
+        listedInRoot: true,
+        usableAsFallback: false,
+        listedWhenEmpty: false
+    )
+
     public static let all: [CommandDescriptor] = [clipboardHistory, snippets, askAI, windowManagement]
-        + windowLayouts + phase1 + [settings] + systemCommands
+        + windowLayouts + phase1 + [settings] + systemCommands + [scriptCommands]
 
     public static let phase1: [CommandDescriptor] = [
         CommandDescriptor(

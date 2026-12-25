@@ -78,6 +78,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         expander.refresh()
         snippetExpander = expander
+        let scripts = ScriptStore()
+        let scriptRunner = ScriptRunner()
         let settingsModel = SettingsModel(
             hotKeys: hotKeys,
             clipboardStore: clipboardStore,
@@ -87,6 +89,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             keys: keys,
             systemShortcuts: SystemShortcutReader(),
             preferences: preferences,
+            scripts: scripts,
             openKeyboardSettings: {
                 NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
             }
@@ -100,6 +103,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             usage: usage,
             preferences: preferences
         )
+        scripts.onChange = { [weak root] in root?.updateScriptResults($0) }
         preferences.onChange = { [weak root] in root?.preferencesDidChange() }
         root.onAppsChanged = { [weak hotKeys] in hotKeys?.updateApps($0) }
         weak var weakModel: LauncherModel?
@@ -110,6 +114,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             canQuit: { Self.runningApplication(at: $0) != nil }
         ) { screen, query in
             switch screen {
+            case .scriptCommands:
+                return ScriptListScreenModel(store: scripts)
+            case .scriptInput:
+                return ScriptInputScreenModel(scriptID: query, store: scripts, runner: scriptRunner)
             case .fileSearch:
                 return FileSearchScreenModel(query: query, files: files)
             case .askAI:
@@ -157,6 +165,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         weakModel = model
         model.onShow = { [weak expander] in
             expander?.handle(.boundary)
+            scripts.refresh()
         }
         let panelController = PanelController(model: model)
         self.model = model

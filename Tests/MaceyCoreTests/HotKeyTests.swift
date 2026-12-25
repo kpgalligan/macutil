@@ -68,10 +68,10 @@ struct HotKeyTests {
 
     @Test func actionsAreTheLauncherAndRootCommands() {
         let actions = HotKeyAction.allCases
-        #expect(actions.count == 27)
+        #expect(actions.count == 28)
         #expect(actions.first == .launcher)
-        #expect(Set(actions.map(\.id)).count == 27)
-        #expect(Set(actions.map(\.defaultsKey)).count == 27)
+        #expect(Set(actions.map(\.id)).count == 28)
+        #expect(Set(actions.map(\.defaultsKey)).count == 28)
         #expect(!actions.contains { $0.id == "macey.web-search" })
         #expect(actions.dropFirst().map(\.id) == CommandCatalog.all.filter(\.listedInRoot).map(\.id))
         #expect(HotKeyAction.launcher.target == nil)
@@ -101,6 +101,17 @@ struct HotKeyTests {
             #expect(actions.last?.effect == .configureHotKey(command.id))
         }
         #expect(SearchResult.fallback(CommandCatalog.askAI, query: "q").actions.count == 1)
+    }
+
+    @Test func scriptCommandsAreSearchableAndBindable() throws {
+        let command = CommandCatalog.scriptCommands
+        let action = try #require(HotKeyAction.command(id: command.id))
+        #expect(action.target == .screen(.scriptCommands))
+        #expect(action.defaultHotKey == nil)
+        #expect(HotKeyAction.command(id: ScreenID.scriptInput.rawValue) == nil)
+        let row = try #require(sections("Script Commands").first?.results.first)
+        #expect(row.id == command.id)
+        #expect(row.actions.map(\.effect) == [.pushScreen(.scriptCommands, query: ""), .configureHotKey(command.id)])
     }
 
     @Test func systemCommandsAreSearchableAndBindable() throws {

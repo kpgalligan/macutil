@@ -20,6 +20,8 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
         self.rawValue = rawValue
     }
 
+    public static let scriptCommands = ScreenID(rawValue: "macey.script-commands")
+    public static let scriptInput = ScreenID(rawValue: "macey.script-input")
     public static let fileSearch = ScreenID(rawValue: "macey.file-search")
     public static let askAI = ScreenID(rawValue: "macey.ask-ai")
     public static let clipboardHistory = ScreenID(rawValue: "macey.clipboard-history")

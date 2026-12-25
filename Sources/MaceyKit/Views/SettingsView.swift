@@ -74,6 +74,26 @@ struct SettingsView: View {
                     }
                 }
             }
+            if let scripts = model.scripts {
+                Section("Script Commands") {
+                    Text(scripts.directory?.path ?? "No folder selected")
+                        .fixedSize(horizontal: false, vertical: true)
+                    caption("Choose a folder only if you trust all its scripts and anyone who can edit them. Scripts run with your permissions.")
+                    HStack {
+                        Button("Choose Folder…") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true
+                            panel.canChooseFiles = false
+                            panel.allowsMultipleSelection = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                scripts.setDirectory(url)
+                            }
+                        }
+                        Button("Clear") { scripts.setDirectory(nil) }
+                            .disabled(scripts.directory == nil)
+                    }
+                }
+            }
             Section("Ask AI") {
                 Picker("Model", selection: $model.selectedModelID) {
                     ForEach(AIModelCatalog.all, id: \.id) { item in

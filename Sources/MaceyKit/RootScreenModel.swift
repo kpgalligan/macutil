@@ -23,6 +23,7 @@ public final class RootScreenModel: ScreenModel {
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var evaluationDate: Date
     @ObservationIgnored private var apps: [AppEntry] = []
+    @ObservationIgnored private var scriptResults: [SearchResult] = []
     @ObservationIgnored private var fileEntries: [FileEntry] = []
     @ObservationIgnored private var lookupGeneration = 0
 
@@ -108,8 +109,16 @@ public final class RootScreenModel: ScreenModel {
         scheduleFileLookup()
     }
 
+    func updateScriptResults(_ rows: [SearchResult]) {
+        scriptResults = rows
+        recomputeKeepingSelection(catalogChanged: true)
+    }
+
     private var search: RootSearch {
-        RootSearch(apps: apps, commands: catalog, usage: usage.history, preferences: preferences?.value ?? .init())
+        RootSearch(
+            apps: apps, commands: catalog, usage: usage.history,
+            preferences: preferences?.value ?? .init(), scriptResults: scriptResults
+        )
     }
 
     private func recompute() {

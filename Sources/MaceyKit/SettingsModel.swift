@@ -37,6 +37,7 @@ public final class SettingsModel {
         string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
     )!
 
+    let scripts: ScriptStore?
     public let preferences: LauncherPreferencesStore?
     public let hotKeys: HotKeySettings
     @ObservationIgnored private let clipboardStore: ClipboardStore
@@ -74,9 +75,11 @@ public final class SettingsModel {
         systemShortcuts: any SystemShortcutReading,
         defaults: UserDefaults = .standard,
         preferences: LauncherPreferencesStore? = nil,
+        scripts: ScriptStore? = nil,
         openKeyboardSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.preferences = preferences
+        self.scripts = scripts
         self.hotKeys = hotKeys
         self.clipboardStore = clipboardStore
         self.snippetStore = snippetStore
