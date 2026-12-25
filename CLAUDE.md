@@ -48,6 +48,9 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 - Clipboard history, snippet expansion and layout hotkeys are all off by default. While clipboard history is off, pasteboard contents are not read.
 - `AccessibilityPermission.isGranted` never prompts; `request()` does, so call it only in response to a user action.
 - Window rects use Accessibility coordinates (top-left origin); convert `NSScreen` frames with `WindowGeometry.flipped`.
+- Switch Windows lists and controls other apps' windows through `WindowListing`, implemented by `SystemWindowAccess`. `AXUIElementSetMessagingTimeout` applies only to the exact element object it is called on, so set it on every element before messaging it, and never change the process-wide timeout.
+- The gap and size cycling for tiled windows (`WindowSettings`, passed to `WindowManager` as `WindowTiling`) are both off by default. With the defaults, layouts keep their original frames.
+- Saved window layouts are captured and restored by `WindowArranger`. A restore only moves and resizes windows that are already open; it launches, closes, raises and focuses nothing, and bypasses `WindowManager`. Window handles leave `openWindows()` with the 1 s action timeout already set.
 - Global hotkeys are Carbon registrations that live as long as the returned object. `HotKeySettings` rejects conflicts with other actions and with the fixed layout bindings in `WindowHotKeys`.
 
 ### Ask AI
@@ -56,7 +59,7 @@ Adding a screen touches: `ScreenID` (`Models.swift`), a `CommandDescriptor` in `
 
 ### Persistence
 
-JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus images, snippets); toggles, hotkeys and the chosen model in `UserDefaults`.
+JSON files under `~/Library/Application Support/Cut and Run/` (usage, clipboard history plus images, snippets, saved window layouts); toggles, hotkeys and the chosen model in `UserDefaults`.
 
 ## Tests
 

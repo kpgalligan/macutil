@@ -115,6 +115,34 @@ public enum CommandCatalog {
     )
 
     /// Found by search, not listed when empty.
+    public static let switchWindows = CommandDescriptor(
+        id: "macey.switch-windows",
+        title: "Switch Windows",
+        subtitle: "Find an open window by title or app",
+        alias: nil,
+        symbol: "macwindow.on.rectangle",
+        tintHex: "#1f7a54",
+        target: .screen(.windowSwitcher),
+        listedInRoot: true,
+        usableAsFallback: false,
+        listedWhenEmpty: false
+    )
+
+    /// Found by search, not listed when empty.
+    public static let savedLayouts = CommandDescriptor(
+        id: "macey.saved-layouts",
+        title: "Saved Window Layouts",
+        subtitle: "Save and restore where your windows are",
+        alias: nil,
+        symbol: "rectangle.3.group",
+        tintHex: "#1f7a54",
+        target: .screen(.savedLayouts),
+        listedInRoot: true,
+        usableAsFallback: false,
+        listedWhenEmpty: false
+    )
+
+    /// Found by search, not listed when empty.
     public static let settings = CommandDescriptor(
         id: "macey.settings",
         title: "Cut and Run Settings",
@@ -189,7 +217,9 @@ public enum CommandCatalog {
         listedWhenEmpty: false
     )
 
-    public static let all: [CommandDescriptor] = [clipboardHistory, snippets, askAI, windowManagement]
+    public static let all: [CommandDescriptor] = [
+        clipboardHistory, snippets, askAI, windowManagement, switchWindows, savedLayouts,
+    ]
         + windowLayouts + phase1 + [settings] + systemCommands + [scriptCommands]
 
     public static let phase1: [CommandDescriptor] = [

@@ -79,6 +79,9 @@ struct SettingsView: View {
                     accessibilityRow(notice)
                 }
             }
+            if let windowSettings = model.windowSettings {
+                windowManagement(windowSettings)
+            }
             Section("Clipboard History") {
                 Picker("Keep unpinned copies", selection: $model.clipboardRetention) {
                     ForEach(ClipboardRetention.allCases, id: \.self) { retention in
@@ -134,6 +137,20 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func windowManagement(_ settings: WindowSettings) -> some View {
+        @Bindable var settings = settings
+        return Section("Window Management") {
+            Stepper(
+                "Gap around tiled windows: \(settings.gap) pt",
+                value: $settings.gap,
+                in: 0...WindowTiling.maxGap,
+                step: 2
+            )
+            Toggle("Cycle sizes when a half layout is repeated", isOn: $settings.cyclesSizes)
+            caption("Repeating Left, Right, Top or Bottom Half steps through one half, two thirds and one third.")
+        }
     }
 
     private func retentionLabel(_ retention: ClipboardRetention) -> String {

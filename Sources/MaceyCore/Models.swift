@@ -6,6 +6,7 @@ public enum ResultKind: String, Sendable {
     case quicklink = "Quicklink"
     case url = "URL"
     case command = "Command"
+    case window = "Window"
 }
 
 public enum IconSpec: Hashable, Sendable {
@@ -28,6 +29,8 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
     public static let snippets = ScreenID(rawValue: "macey.snippets")
     public static let snippetEditor = ScreenID(rawValue: "macey.snippet-editor")
     public static let windowManagement = ScreenID(rawValue: "macey.window-management")
+    public static let windowSwitcher = ScreenID(rawValue: "macey.switch-windows")
+    public static let savedLayouts = ScreenID(rawValue: "macey.saved-layouts")
 }
 
 public enum SystemCommand: String, CaseIterable, Hashable, Sendable {

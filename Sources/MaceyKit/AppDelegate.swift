@@ -28,7 +28,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let clipboardStore = ClipboardStore()
         let frontApps = FrontAppTracker()
         let permission = SystemAccessibilityPermission()
-        let windowManager = WindowManager(access: SystemWindowAccess(), permission: permission)
+        let windowSettings = WindowSettings()
+        let windowAccess = SystemWindowAccess()
+        let windowManager = WindowManager(
+            access: windowAccess,
+            permission: permission,
+            tiling: { windowSettings.tiling }
+        )
+        let savedLayoutStore = SavedLayoutStore()
+        let windowArranger = WindowArranger(listing: windowAccess, access: windowAccess)
         let hotKeys = HotKeySettings(character: KeyboardLayout.character(for:))
         hotKeySettings = hotKeys
         let systemCommands = SystemCommandRunner(
@@ -92,6 +100,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             scripts: scripts,
             loginItem: SystemLoginItem(),
             usage: usage,
+            windowSettings: windowSettings,
             openKeyboardSettings: {
                 NSWorkspace.shared.open(SettingsModel.keyboardSettingsURL)
             }
@@ -159,6 +168,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     manager: windowManager,
                     hotKeys: hotKeys,
                     frontApps: frontApps,
+                    permission: permission
+                )
+            case .windowSwitcher:
+                return WindowSwitcherScreenModel(
+                    query: query,
+                    windows: windowAccess,
+                    frontApps: frontApps,
+                    permission: permission
+                )
+            case .savedLayouts:
+                return SavedLayoutsScreenModel(
+                    query: query,
+                    store: savedLayoutStore,
+                    arranger: windowArranger,
                     permission: permission
                 )
             default:

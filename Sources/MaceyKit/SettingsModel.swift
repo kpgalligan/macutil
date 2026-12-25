@@ -40,6 +40,7 @@ public final class SettingsModel {
     private let loginItem: (any LoginItemControlling)?
     let usage: UsageStore?
     let scripts: ScriptStore?
+    let windowSettings: WindowSettings?
     public let preferences: LauncherPreferencesStore?
     public let hotKeys: HotKeySettings
     @ObservationIgnored private let clipboardStore: ClipboardStore
@@ -80,10 +81,12 @@ public final class SettingsModel {
         scripts: ScriptStore? = nil,
         loginItem: (any LoginItemControlling)? = nil,
         usage: UsageStore? = nil,
+        windowSettings: WindowSettings? = nil,
         openKeyboardSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.loginItem = loginItem
         self.usage = usage
+        self.windowSettings = windowSettings
         self.preferences = preferences
         self.scripts = scripts
         self.hotKeys = hotKeys

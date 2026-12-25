@@ -94,6 +94,10 @@ struct LauncherRootView: View {
             SnippetEditorView(model: model, editor: editor)
         } else if let windowsScreen = model.top as? WindowsScreenModel {
             WindowsView(model: model, screen: windowsScreen)
+        } else if let switcher = model.top as? WindowSwitcherScreenModel {
+            WindowSwitcherView(model: model, screen: switcher)
+        } else if let savedLayouts = model.top as? SavedLayoutsScreenModel {
+            SavedLayoutsView(model: model, screen: savedLayouts)
         }
     }
 

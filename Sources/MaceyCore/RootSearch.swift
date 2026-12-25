@@ -78,7 +78,7 @@ public struct RootSearch: Sendable {
         case .app: return apps.contains { HotKeyAction.app($0).id == result.id }
         case .command: return CommandCatalog.all.contains { $0.listedInRoot && $0.id == result.id }
         case .quicklink: return preferences.quicklinks.contains { $0.resultID == result.id && !$0.isTemplate }
-        case .file, .url: return false
+        case .file, .url, .window: return false
         }
     }
 

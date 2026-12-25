@@ -148,6 +148,34 @@ public enum WindowLayout: String, CaseIterable, Hashable, Codable, Sendable {
         }
     }
 
+    /// The regions a repeated layout steps through. Halves have three, anchored to the layout's edge and sized
+    /// 1/2, 2/3 and 1/3 along the split axis; other layouts have their `region`, or none.
+    public var cycleRegions: [CGRect] {
+        guard let region else { return [] }
+        let third = 1.0 / 3.0
+        let twoThirds = 2.0 / 3.0
+        switch self {
+        case .leftHalf:
+            return [region] + [twoThirds, third].map { CGRect(x: 0, y: 0, width: $0, height: 1) }
+        case .rightHalf:
+            return [
+                region,
+                CGRect(x: third, y: 0, width: twoThirds, height: 1),
+                CGRect(x: twoThirds, y: 0, width: third, height: 1),
+            ]
+        case .topHalf:
+            return [region] + [twoThirds, third].map { CGRect(x: 0, y: 0, width: 1, height: $0) }
+        case .bottomHalf:
+            return [
+                region,
+                CGRect(x: 0, y: third, width: 1, height: twoThirds),
+                CGRect(x: 0, y: twoThirds, width: 1, height: third),
+            ]
+        default:
+            return [region]
+        }
+    }
+
     /// The region drawn in previews and list glyphs; nil for Next Display.
     public var previewRegion: CGRect? {
         if let region { return region }
@@ -159,8 +187,22 @@ public enum WindowLayout: String, CaseIterable, Hashable, Codable, Sendable {
     }
 }
 
+/// How layouts tile windows. The defaults leave no gap and give a repeated layout the same size.
+public struct WindowTiling: Hashable, Sendable {
+    public static let maxGap = 64
+
+    /// Points between tiled windows and around them, 0...maxGap.
+    public let gap: Int
+    public let cyclesSizes: Bool
+
+    public init(gap: Int = 0, cyclesSizes: Bool = false) {
+        self.gap = min(max(gap, 0), Self.maxGap)
+        self.cyclesSizes = cyclesSizes
+    }
+}
+
 /// A screen in Accessibility coordinates: origin at the primary display's top left, y grows down.
-public struct WindowDisplay: Hashable, Sendable {
+public struct WindowDisplay: Hashable, Codable, Sendable {
     public let name: String
     public let frame: CGRect
     public let visibleFrame: CGRect
@@ -221,44 +263,74 @@ public enum WindowGeometry {
     }
 
     /// The frame `layout` gives `window`, or nil when it has no target (Restore, no displays, one display
-    /// for Next Display).
-    public static func target(for layout: WindowLayout, window: CGRect, displays: [WindowDisplay]) -> CGRect? {
+    /// for Next Display). `step` picks one of the layout's `cycleRegions`, wrapping. Next Display ignores the gap.
+    public static func target(
+        for layout: WindowLayout,
+        window: CGRect,
+        displays: [WindowDisplay],
+        tiling: WindowTiling = WindowTiling(),
+        step: Int = 0
+    ) -> CGRect? {
         guard let index = displayIndex(of: window, in: displays) else { return nil }
         let visible = displays[index].visibleFrame
 
-        if let region = layout.region {
-            let x0 = (visible.minX + region.minX * visible.width).rounded()
-            let x1 = (visible.minX + (region.minX + region.width) * visible.width).rounded()
-            let y0 = (visible.minY + region.minY * visible.height).rounded()
-            let y1 = (visible.minY + (region.minY + region.height) * visible.height).rounded()
+        let gap = CGFloat(tiling.gap)
+
+        let regions = layout.cycleRegions
+        if !regions.isEmpty {
+            let region = regions[step % regions.count]
+            // Half the gap comes off the display and half off each tile, so margins and spacing both equal it.
+            let half = gap / 2
+            let area = visible.insetBy(dx: half, dy: half)
+            let x0 = (area.minX + region.minX * area.width + half).rounded()
+            let x1 = (area.minX + (region.minX + region.width) * area.width - half).rounded()
+            let y0 = (area.minY + region.minY * area.height + half).rounded()
+            let y1 = (area.minY + (region.minY + region.height) * area.height - half).rounded()
             return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
         }
 
         switch layout {
         case .center:
-            let width = min(window.width, visible.width)
-            let height = min(window.height, visible.height)
+            let area = visible.insetBy(dx: gap, dy: gap)
+            let width = min(window.width, area.width)
+            let height = min(window.height, area.height)
             return CGRect(
-                x: (visible.minX + (visible.width - width) / 2).rounded(),
-                y: (visible.minY + (visible.height - height) / 2).rounded(),
+                x: (area.minX + (area.width - width) / 2).rounded(),
+                y: (area.minY + (area.height - height) / 2).rounded(),
                 width: width,
                 height: height
             )
         case .nextDisplay:
             guard let nextIndex = nextDisplayIndex(after: index, in: displays) else { return nil }
-            let next = displays[nextIndex].visibleFrame
-            let scaleX = visible.width > 0 ? next.width / visible.width : 1
-            let scaleY = visible.height > 0 ? next.height / visible.height : 1
-            let width = min(window.width * scaleX, next.width)
-            let height = min(window.height * scaleY, next.height)
-            var x = next.minX + (window.minX - visible.minX) * scaleX
-            var y = next.minY + (window.minY - visible.minY) * scaleY
-            x = min(max(x, next.minX), next.maxX - width)
-            y = min(max(y, next.minY), next.maxY - height)
-            return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
+            return scaled(window, from: visible, to: displays[nextIndex].visibleFrame)
         default:
             return nil
         }
+    }
+
+    /// Where a frame saved on `display` belongs now: unchanged while a display has the same frame, otherwise
+    /// scaled onto the display with the saved name, or the first one. nil only without displays.
+    public static func restoredFrame(
+        _ frame: CGRect, savedOn display: WindowDisplay, displays: [WindowDisplay]
+    ) -> CGRect? {
+        guard let first = displays.first else { return nil }
+        if displays.contains(where: { $0.frame == display.frame }) { return frame }
+        let target = displays.first { $0.name == display.name } ?? first
+        // Rounding the position and size separately can reach one point past the edge.
+        return scaled(frame, from: display.visibleFrame, to: target.visibleFrame).intersection(target.visibleFrame)
+    }
+
+    /// The window at the same relative position and size in another visible frame, kept inside it.
+    private static func scaled(_ window: CGRect, from visible: CGRect, to next: CGRect) -> CGRect {
+        let scaleX = visible.width > 0 ? next.width / visible.width : 1
+        let scaleY = visible.height > 0 ? next.height / visible.height : 1
+        let width = min(window.width * scaleX, next.width)
+        let height = min(window.height * scaleY, next.height)
+        var x = next.minX + (window.minX - visible.minX) * scaleX
+        var y = next.minY + (window.minY - visible.minY) * scaleY
+        x = min(max(x, next.minX), next.maxX - width)
+        y = min(max(y, next.minY), next.maxY - height)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
     }
 
     /// Where the layout puts the window, for the preview's Display row.

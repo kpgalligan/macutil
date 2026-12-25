@@ -11,6 +11,8 @@ final class FakeWindowAccess: WindowAccessing {
     var frames: [WindowHandle: CGRect] = [:]
     var screens: [WindowDisplay] = FakeWindowAccess.standardDisplays
     var setFrameResult = true
+    /// Changes the frame a window ends up with, like an app with a minimum size.
+    var adjust: (CGRect) -> CGRect = { $0 }
     private(set) var setCalls: [(frame: CGRect, window: WindowHandle)] = []
 
     static let standardDisplays = [
@@ -46,7 +48,7 @@ final class FakeWindowAccess: WindowAccessing {
     func setFrame(_ frame: CGRect, of window: WindowHandle) -> Bool {
         setCalls.append((frame, window))
         if setFrameResult {
-            frames[window] = frame
+            frames[window] = adjust(frame)
         }
         return setFrameResult
     }
@@ -209,6 +211,115 @@ struct WindowManagerTests {
         #expect(manager.perform(.restore, on: FrontApp(name: "App 0", bundleID: nil, pid: 1000)) == .nothingToRestore)
         #expect(manager.perform(.restore, on: FrontApp(name: "App 1", bundleID: nil, pid: 1001)) == .applied)
         #expect(manager.perform(.restore, on: FrontApp(name: "App 50", bundleID: nil, pid: 1050)) == .applied)
+    }
+
+    // MARK: Tiling
+
+    private func tilingManager(gap: Int = 0, cyclesSizes: Bool = true) -> WindowManager {
+        let alerts = self.alerts
+        return WindowManager(
+            access: access,
+            permission: permission,
+            alert: { alerts.count += 1 },
+            tiling: { WindowTiling(gap: gap, cyclesSizes: cyclesSizes) }
+        )
+    }
+
+    private let twoThirds = CGRect(x: 0, y: 25, width: 960, height: 875)
+    private let oneThird = CGRect(x: 0, y: 25, width: 480, height: 875)
+
+    @Test func repeatedHalfCyclesSizes() {
+        let manager = tilingManager()
+        for expected in [leftHalf, twoThirds, oneThird, leftHalf, twoThirds] {
+            #expect(manager.perform(.leftHalf, on: safari) == .applied)
+            #expect(access.frames[window] == expected)
+        }
+        #expect(alerts.count == 0)
+    }
+
+    @Test func cyclingOffRepeatsTheSameSize() {
+        let manager = tilingManager(cyclesSizes: false)
+        manager.perform(.leftHalf, on: safari)
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.frames[window] == leftHalf)
+    }
+
+    @Test func movedWindowOrOtherLayoutStartsTheCycleOver() {
+        let manager = tilingManager()
+        manager.perform(.leftHalf, on: safari)
+        manager.perform(.leftHalf, on: safari)
+        access.frames[window] = original
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.frames[window] == leftHalf)
+
+        manager.perform(.rightHalf, on: safari)
+        #expect(access.frames[window] == CGRect(x: 720, y: 25, width: 720, height: 875))
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.frames[window] == leftHalf)
+    }
+
+    @Test func cycleContinuesWhenTheAppAdjustsTheFrame() {
+        let manager = tilingManager()
+        access.adjust = { CGRect(x: $0.minX, y: $0.minY, width: max($0.width, 800), height: $0.height) }
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.frames[window]?.width == 800)
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.setCalls.last?.frame == twoThirds)
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.setCalls.last?.frame == oneThird)
+        manager.perform(.restore, on: safari)
+        #expect(access.setCalls.last?.frame == original)
+    }
+
+    @Test func windowsCycleSeparately() {
+        let manager = tilingManager()
+        let notes = FrontApp(name: "Notes", bundleID: nil, pid: 7)
+        let other = access.addWindow(pid: 7, id: "notes-1", frame: original)
+        manager.perform(.leftHalf, on: safari)
+        manager.perform(.leftHalf, on: notes)
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.frames[window] == twoThirds)
+        #expect(access.frames[other] == leftHalf)
+    }
+
+    @Test func restoreAfterACycleReturnsTheOriginal() {
+        let manager = tilingManager()
+        for _ in 0..<3 { manager.perform(.leftHalf, on: safari) }
+        #expect(manager.perform(.restore, on: safari) == .applied)
+        #expect(access.frames[window] == original)
+
+        // Restore ends the cycle, even when the window is back on its last target.
+        access.frames[window] = oneThird
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.frames[window] == leftHalf)
+    }
+
+    @Test func gapReachesTheGeometry() {
+        let manager = tilingManager(gap: 10, cyclesSizes: false)
+        manager.perform(.leftHalf, on: safari)
+        #expect(access.frames[window] == CGRect(x: 10, y: 35, width: 705, height: 855))
+    }
+
+    @Test func windowSettingsPersistAndClamp() throws {
+        let suite = "MaceyWindowSettingsTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = WindowSettings(defaults: defaults)
+        #expect(settings.tiling == WindowTiling())
+
+        settings.gap = 12
+        settings.cyclesSizes = true
+        #expect(settings.tiling == WindowTiling(gap: 12, cyclesSizes: true))
+        #expect(WindowSettings(defaults: defaults).tiling == WindowTiling(gap: 12, cyclesSizes: true))
+
+        settings.gap = 1000
+        #expect(settings.gap == WindowTiling.maxGap)
+        #expect(defaults.integer(forKey: WindowSettings.gapKey) == WindowTiling.maxGap)
+        settings.gap = -4
+        #expect(settings.gap == 0)
+
+        defaults.set(900, forKey: WindowSettings.gapKey)
+        #expect(WindowSettings(defaults: defaults).gap == WindowTiling.maxGap)
     }
 
     // MARK: Display context

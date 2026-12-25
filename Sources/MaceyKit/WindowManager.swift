@@ -122,6 +122,151 @@ public final class SystemWindowAccess: WindowAccessing {
     }
 }
 
+/// An open window as listed by `WindowListing`.
+public struct OpenWindow: Hashable {
+    public let handle: WindowHandle
+    /// May be empty.
+    public let title: String
+    public let appName: String
+    /// The app's bundle, for its icon.
+    public let appURL: URL?
+    public var isMinimized: Bool
+    public let bundleID: String?
+
+    public init(
+        handle: WindowHandle,
+        title: String,
+        appName: String,
+        appURL: URL?,
+        isMinimized: Bool,
+        bundleID: String? = nil
+    ) {
+        self.handle = handle
+        self.title = title
+        self.appName = appName
+        self.appURL = appURL
+        self.isMinimized = isMinimized
+        self.bundleID = bundleID
+    }
+}
+
+public enum WindowCloseOutcome: Hashable, Sendable {
+    /// The window is gone.
+    case closed
+    /// The close button was pressed but the window is still listed, for example behind a save sheet.
+    case stillOpen
+    /// The window has no close button or the press failed.
+    case failed
+}
+
+/// Lists, activates, minimizes and closes other apps' windows. Needs Accessibility trust.
+@MainActor
+public protocol WindowListing: AnyObject {
+    /// Standard windows of every regular running app except Cut and Run: apps in launch order, windows in
+    /// system order.
+    func openWindows() -> [OpenWindow]
+    func focusedWindow(pid: Int32) -> WindowHandle?
+    /// Unminimizes, raises and focuses the window and activates its app.
+    func activate(_ window: WindowHandle) -> Bool
+    func minimize(_ window: WindowHandle) -> Bool
+    func close(_ window: WindowHandle) -> WindowCloseOutcome
+}
+
+/// A messaging timeout applies only to the exact element object it is set on, so every element gets one
+/// before its first message.
+extension SystemWindowAccess: WindowListing {
+    private static let listingTimeout: Float = 0.25
+    private static let actionTimeout: Float = 1
+
+    public func openWindows() -> [OpenWindow] {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != ownPID }
+            .flatMap(Self.windows(of:))
+    }
+
+    public func activate(_ window: WindowHandle) -> Bool {
+        guard let element = Self.element(window) else { return false }
+        AXUIElementSetMessagingTimeout(element, Self.actionTimeout)
+        guard AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            != .cannotComplete
+        else { return false }
+        let raised = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        guard raised != .cannotComplete,
+              AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue) != .cannotComplete
+        else { return false }
+        let app = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(app, Self.actionTimeout)
+        guard AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) != .cannotComplete
+        else { return false }
+        NSRunningApplication(processIdentifier: window.pid)?.activate()
+        return raised == .success
+    }
+
+    public func minimize(_ window: WindowHandle) -> Bool {
+        guard let element = Self.element(window) else { return false }
+        AXUIElementSetMessagingTimeout(element, Self.actionTimeout)
+        return AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+    }
+
+    public func close(_ window: WindowHandle) -> WindowCloseOutcome {
+        guard let element = Self.element(window) else { return .failed }
+        AXUIElementSetMessagingTimeout(element, Self.actionTimeout)
+        guard let value = Self.copy(kAXCloseButtonAttribute, of: element).value,
+              CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return .failed }
+        let button = unsafeDowncast(value, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(button, Self.actionTimeout)
+        guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return .failed }
+
+        let app = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(app, Self.actionTimeout)
+        if let remaining = Self.copy(kAXWindowsAttribute, of: app).value as? [AXUIElement] {
+            let isListed = remaining.contains { WindowHandle(pid: window.pid, token: AnyHashable($0)) == window }
+            if !isListed { return .closed }
+        }
+        let running = NSRunningApplication(processIdentifier: window.pid)
+        return running == nil || running?.isTerminated == true ? .closed : .stillOpen
+    }
+
+    /// Stops at the first message the app does not answer and keeps the windows read before it.
+    private static func windows(of app: NSRunningApplication) -> [OpenWindow] {
+        let pid = app.processIdentifier
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, listingTimeout)
+        guard let elements = copy(kAXWindowsAttribute, of: appElement).value as? [AXUIElement] else { return [] }
+
+        var windows: [OpenWindow] = []
+        for element in elements {
+            AXUIElementSetMessagingTimeout(element, listingTimeout)
+            let subrole = copy(kAXSubroleAttribute, of: element)
+            if subrole.error == .cannotComplete { break }
+            guard subrole.value as? String == kAXStandardWindowSubrole else { continue }
+            let title = copy(kAXTitleAttribute, of: element)
+            if title.error == .cannotComplete { break }
+            let minimized = copy(kAXMinimizedAttribute, of: element)
+            if minimized.error == .cannotComplete { break }
+            // Callers read and move the window through this element.
+            AXUIElementSetMessagingTimeout(element, actionTimeout)
+            windows.append(OpenWindow(
+                handle: WindowHandle(pid: pid, token: AnyHashable(element)),
+                title: title.value as? String ?? "",
+                appName: app.localizedName ?? "",
+                appURL: app.bundleURL,
+                isMinimized: minimized.value as? Bool ?? false,
+                bundleID: app.bundleIdentifier
+            ))
+        }
+        return windows
+    }
+
+    private static func copy(_ attribute: String, of element: AXUIElement) -> (error: AXError, value: CFTypeRef?) {
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        return (error, error == .success ? value : nil)
+    }
+}
+
 public enum WindowLayoutOutcome: Hashable, Sendable {
     case applied
     case needsPermission
@@ -140,17 +285,31 @@ public final class WindowManager {
     private let access: any WindowAccessing
     private let permission: any AccessibilityPermission
     private let alert: @MainActor () -> Void
+    private let tiling: @MainActor () -> WindowTiling
     /// Oldest first; at most one entry per window.
     private var saved: [(window: WindowHandle, frame: CGRect)] = []
+    /// The last layout applied to a window, to tell whether the next press continues its cycle.
+    private struct AppliedLayout {
+        let window: WindowHandle
+        let layout: WindowLayout
+        let step: Int
+        let target: CGRect
+        /// The frame read back after the layout; an app can refuse the exact target.
+        let result: CGRect?
+    }
+    /// Oldest first; at most one entry per window.
+    private var applied: [AppliedLayout] = []
 
     public init(
         access: any WindowAccessing,
         permission: any AccessibilityPermission,
-        alert: @escaping @MainActor () -> Void = { NSSound.beep() }
+        alert: @escaping @MainActor () -> Void = { NSSound.beep() },
+        tiling: @escaping @MainActor () -> WindowTiling = { WindowTiling() }
     ) {
         self.access = access
         self.permission = permission
         self.alert = alert
+        self.tiling = tiling
     }
 
     @discardableResult
@@ -178,10 +337,15 @@ public final class WindowManager {
                 return .failed
             }
             saved.remove(at: index)
+            applied.removeAll { $0.window == window }
             return .applied
         }
 
-        guard let target = WindowGeometry.target(for: layout, window: frame, displays: access.displays()) else {
+        let tiling = self.tiling()
+        let step = nextStep(for: layout, window: window, frame: frame, tiling: tiling)
+        guard let target = WindowGeometry.target(
+            for: layout, window: frame, displays: access.displays(), tiling: tiling, step: step
+        ) else {
             alert()
             return .noTargetDisplay
         }
@@ -189,8 +353,15 @@ public final class WindowManager {
             alert()
             return .failed
         }
+        applied.removeAll { $0.window == window }
+        applied.append(AppliedLayout(
+            window: window, layout: layout, step: step, target: target, result: access.frame(of: window)
+        ))
+        if applied.count > Self.restoreLimit {
+            applied.removeFirst(applied.count - Self.restoreLimit)
+        }
         let existing = saved.firstIndex { $0.window == window }
-        if frame == target, existing != nil {
+        if frame == target || step > 0, existing != nil {
             return .applied
         }
         if let existing {
@@ -201,6 +372,15 @@ public final class WindowManager {
             saved.removeFirst(saved.count - Self.restoreLimit)
         }
         return .applied
+    }
+
+    /// One past the window's last step when the press repeats its last layout on an unmoved window, otherwise 0.
+    private func nextStep(for layout: WindowLayout, window: WindowHandle, frame: CGRect, tiling: WindowTiling) -> Int {
+        guard tiling.cyclesSizes, layout.cycleRegions.count > 1,
+              let last = applied.first(where: { $0.window == window }),
+              last.layout == layout, frame == last.target || frame == last.result
+        else { return 0 }
+        return last.step + 1
     }
 
     /// The displays and the one holding the app's window. Never prompts.

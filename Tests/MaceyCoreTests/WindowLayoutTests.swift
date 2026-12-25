@@ -119,6 +119,83 @@ struct WindowLayoutTests {
         #expect(WindowGeometry.displayLabel(for: .maximize, context: both) == "Built-in Display")
     }
 
+    // MARK: Tiling
+
+    private func tiled(_ layout: WindowLayout, gap: Int, step: Int = 0, displays: [WindowDisplay] = [first]) -> CGRect? {
+        WindowGeometry.target(
+            for: layout, window: window, displays: displays, tiling: WindowTiling(gap: gap), step: step
+        )
+    }
+
+    @Test func tilingClampsTheGapAndDefaultsToOff() {
+        #expect(WindowTiling() == WindowTiling(gap: 0, cyclesSizes: false))
+        #expect(WindowTiling(gap: -5).gap == 0)
+        #expect(WindowTiling(gap: 500).gap == WindowTiling.maxGap)
+        #expect(WindowTiling(gap: 12).gap == 12)
+    }
+
+    @Test func defaultTilingMatchesOmittedArguments() {
+        let both = [Self.first, Self.second]
+        for layout in WindowLayout.allCases {
+            #expect(tiled(layout, gap: 0, displays: both) == target(layout, displays: both), "\(layout)")
+        }
+    }
+
+    @Test func gapSeparatesTilesAndMargins() throws {
+        #expect(tiled(.maximize, gap: 10) == CGRect(x: 10, y: 35, width: 1420, height: 855))
+        #expect(tiled(.leftHalf, gap: 10) == CGRect(x: 10, y: 35, width: 705, height: 855))
+        #expect(tiled(.rightHalf, gap: 10) == CGRect(x: 725, y: 35, width: 705, height: 855))
+
+        let visible = Self.first.visibleFrame
+        for gap in [1, 7, 16, WindowTiling.maxGap] {
+            let space = CGFloat(gap)
+            let first = try #require(tiled(.firstThird, gap: gap))
+            let center = try #require(tiled(.centerThird, gap: gap))
+            let last = try #require(tiled(.lastThird, gap: gap))
+            #expect(first.minX - visible.minX == space)
+            #expect(center.minX - first.maxX == space)
+            #expect(last.minX - center.maxX == space)
+            #expect(visible.maxX - last.maxX == space)
+
+            let top = try #require(tiled(.topLeft, gap: gap))
+            let bottom = try #require(tiled(.bottomLeft, gap: gap))
+            #expect(top.minY - visible.minY == space)
+            #expect(bottom.minY - top.maxY == space)
+            #expect(visible.maxY - bottom.maxY == space)
+        }
+    }
+
+    @Test func gapInsetsCenterAndSkipsNextDisplay() {
+        let both = [Self.first, Self.second]
+        let huge = CGRect(x: 10, y: 10, width: 3000, height: 2000)
+        #expect(tiled(.center, gap: 20) == target(.center))
+        #expect(WindowGeometry.target(
+            for: .center, window: huge, displays: [Self.first], tiling: WindowTiling(gap: 20)
+        ) == CGRect(x: 20, y: 45, width: 1400, height: 835))
+        #expect(tiled(.nextDisplay, gap: 20, displays: both) == target(.nextDisplay, displays: both))
+        #expect(tiled(.restore, gap: 20) == nil)
+    }
+
+    @Test func halvesCycleThroughThreeRegions() {
+        for layout in WindowLayout.allCases {
+            #expect(layout.cycleRegions.first == layout.region, "\(layout)")
+        }
+        let halves: [WindowLayout] = [.leftHalf, .rightHalf, .topHalf, .bottomHalf]
+        #expect(WindowLayout.allCases.filter { $0.cycleRegions.count == 3 } == halves)
+        #expect(WindowLayout.allCases.filter { $0.cycleRegions.isEmpty } == [.center, .nextDisplay, .restore])
+
+        #expect(tiled(.leftHalf, gap: 0, step: 1) == target(.firstTwoThirds))
+        #expect(tiled(.leftHalf, gap: 0, step: 2) == target(.firstThird))
+        #expect(tiled(.leftHalf, gap: 0, step: 3) == target(.leftHalf))
+        #expect(tiled(.rightHalf, gap: 0, step: 1) == target(.lastTwoThirds))
+        #expect(tiled(.rightHalf, gap: 0, step: 2) == target(.lastThird))
+        #expect(tiled(.topHalf, gap: 0, step: 1) == CGRect(x: 0, y: 25, width: 1440, height: 583))
+        #expect(tiled(.topHalf, gap: 0, step: 2) == CGRect(x: 0, y: 25, width: 1440, height: 292))
+        #expect(tiled(.bottomHalf, gap: 0, step: 1) == CGRect(x: 0, y: 317, width: 1440, height: 583))
+        #expect(tiled(.bottomHalf, gap: 0, step: 2) == CGRect(x: 0, y: 608, width: 1440, height: 292))
+        #expect(tiled(.topLeft, gap: 0, step: 1) == target(.topLeft))
+    }
+
     // MARK: Catalog and root search
 
     @Test func aliasesAreUnique() {
