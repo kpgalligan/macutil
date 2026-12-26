@@ -7,6 +7,7 @@ public enum ResultKind: String, Sendable {
     case url = "URL"
     case command = "Command"
     case window = "Window"
+    case folder = "Folder"
 }
 
 public enum IconSpec: Hashable, Sendable {
@@ -31,6 +32,7 @@ public struct ScreenID: RawRepresentable, Hashable, Sendable {
     public static let windowManagement = ScreenID(rawValue: "macey.window-management")
     public static let windowSwitcher = ScreenID(rawValue: "macey.switch-windows")
     public static let savedLayouts = ScreenID(rawValue: "macey.saved-layouts")
+    public static let directoryBrowser = ScreenID(rawValue: "macey.browse-folders")
 }
 
 public enum SystemCommand: String, CaseIterable, Hashable, Sendable {
@@ -58,6 +60,8 @@ public enum ActionEffect: Hashable, Sendable {
     case openSettings
     /// A command id. Performed by `ActionPerforming`; dismisses and records no usage.
     case configureHotKey(String)
+    /// A folder. Performed by `ActionPerforming`; dismisses and records no usage.
+    case openInTerminal(URL)
 }
 
 public struct ResultAction: Hashable, Sendable, Identifiable {
@@ -124,13 +128,21 @@ public struct AppEntry: Hashable, Sendable {
 public struct FileEntry: Hashable, Sendable {
     public let name: String
     public let url: URL
+    /// A folder or a symlink to one. False for packages (bundles) and plain files.
+    public let isDirectory: Bool
 
-    public init(name: String, url: URL) {
+    public init(name: String, url: URL, isDirectory: Bool = false) {
         self.name = name
         self.url = url
+        self.isDirectory = isDirectory
     }
 }
 
 public protocol FileSearching: Sendable {
     func search(name: String, limit: Int) async -> [FileEntry]
+}
+
+public protocol DirectoryListing: Sendable {
+    /// The visible items directly inside `directory`, unsorted; nil when it is missing, not a folder or unreadable.
+    func contents(of directory: URL) async -> [FileEntry]?
 }

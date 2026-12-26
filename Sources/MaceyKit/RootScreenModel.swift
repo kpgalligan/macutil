@@ -76,6 +76,11 @@ public final class RootScreenModel: ScreenModel {
         return results.indices.contains(selection) ? results[selection] : nil
     }
 
+    /// Browses the selected folder.
+    public var alternateAction: ResultAction? {
+        selectedResult?.actions.first { $0.id == SearchResult.browseActionID }
+    }
+
     public func moveSelection(by delta: Int) {
         let count = flatResults.count
         guard count > 0 else { return }

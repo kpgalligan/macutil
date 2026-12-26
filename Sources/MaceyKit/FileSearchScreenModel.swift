@@ -39,6 +39,11 @@ public final class FileSearchScreenModel: ScreenModel {
         results.indices.contains(selection) ? results[selection] : nil
     }
 
+    /// Browses the selected folder.
+    public var alternateAction: ResultAction? {
+        selectedResult?.actions.first { $0.id == SearchResult.browseActionID }
+    }
+
     public func moveSelection(by delta: Int) {
         guard !results.isEmpty else { return }
         selection = min(max(selection + delta, 0), results.count - 1)

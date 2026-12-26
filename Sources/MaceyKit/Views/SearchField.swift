@@ -151,6 +151,8 @@ struct SearchTextField: NSViewRepresentable {
                 model.escape()
             case #selector(NSResponder.insertTab(_:)):
                 model.handleTab()
+            case #selector(NSResponder.insertBacktab(_:)) where model.topScreenID == .directoryBrowser:
+                model.handleBackTab()
             default:
                 return false
             }

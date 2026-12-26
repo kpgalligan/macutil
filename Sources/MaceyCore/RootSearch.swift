@@ -78,7 +78,7 @@ public struct RootSearch: Sendable {
         case .app: return apps.contains { HotKeyAction.app($0).id == result.id }
         case .command: return CommandCatalog.all.contains { $0.listedInRoot && $0.id == result.id }
         case .quicklink: return preferences.quicklinks.contains { $0.resultID == result.id && !$0.isTemplate }
-        case .file, .url, .window: return false
+        case .file, .folder, .url, .window: return false
         }
     }
 
@@ -175,6 +175,8 @@ public struct RootSearch: Sendable {
 
 extension SearchResult {
     public static let calculatorID = "calculator"
+    /// The action that opens a folder row in the Browse Folders screen.
+    public static let browseActionID = "browse"
 
     public static func app(_ app: AppEntry) -> SearchResult {
         .app(app, preferences: .init())
@@ -199,19 +201,38 @@ extension SearchResult {
 
     public static func file(_ file: FileEntry) -> SearchResult {
         let folder = (file.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+        let reveal = ResultAction(id: "reveal", title: "Reveal in Finder", effect: .revealInFinder(file.url))
+        let copyPath = ResultAction(id: "copy-path", title: "Copy Path", effect: .copyText(file.url.path))
+        let preview = ResultAction(id: "preview", title: "Preview", effect: .previewFile(file.url))
+        let actions: [ResultAction]
+        if file.isDirectory {
+            actions = [
+                ResultAction(id: "open", title: "Open in Finder", effect: .open(file.url)),
+                ResultAction(
+                    id: browseActionID, title: "Browse Folder",
+                    effect: .pushScreen(.directoryBrowser, query: file.url.path)
+                ),
+                reveal,
+                copyPath,
+                ResultAction(id: "terminal", title: "Open in Terminal", effect: .openInTerminal(file.url)),
+                preview,
+            ]
+        } else {
+            actions = [
+                ResultAction(id: "open", title: "Open File", effect: .open(file.url)),
+                reveal,
+                copyPath,
+                preview,
+            ]
+        }
         return SearchResult(
             id: "file:\(file.url.path)",
             title: file.name,
             subtitle: folder,
-            kind: .file,
+            kind: file.isDirectory ? .folder : .file,
             alias: nil,
             icon: .fileIcon(file.url),
-            actions: [
-                ResultAction(id: "open", title: "Open File", effect: .open(file.url)),
-                ResultAction(id: "reveal", title: "Reveal in Finder", effect: .revealInFinder(file.url)),
-                ResultAction(id: "copy-path", title: "Copy Path", effect: .copyText(file.url.path)),
-                ResultAction(id: "preview", title: "Preview", effect: .previewFile(file.url)),
-            ]
+            actions: actions
         )
     }
 

@@ -56,9 +56,51 @@ public final class SystemActionPerformer: ActionPerforming {
             configureHotKey?(id)
         case .quitApplication(let url):
             quitApplication?(url)
+        case .openInTerminal(let url):
+            openInTerminal(url)
         case .pushScreen, .screenCommand, .dismissingCommand, .previewFile, .enterQuery:
             break
         }
+    }
+
+    private func openInTerminal(_ url: URL) {
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            NSSound.beep()
+            return
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+/// Lists folders with FileManager.
+public final class SystemDirectoryListing: DirectoryListing {
+    public init() {}
+
+    public func contents(of directory: URL) async -> [FileEntry]? {
+        // FileManager does not list a symlink to a folder, only the folder itself.
+        let folder = directory.resolvingSymlinksInPath()
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return nil }
+        return urls.map { url in
+            let isDirectory = Self.isBrowsableDirectory(url)
+            // Keep the path the user followed, not the resolved one.
+            let name = url.lastPathComponent
+            return FileEntry(
+                name: name,
+                url: directory.appendingPathComponent(name, isDirectory: isDirectory),
+                isDirectory: isDirectory
+            )
+        }
+    }
+
+    /// Stats `url` (following symlinks): folder and not a package.
+    public static func isBrowsableDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue
+        else { return false }
+        let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isPackageKey])
+        return values?.isPackage != true
     }
 }
 
@@ -73,7 +115,10 @@ public final class SpotlightFileSearch: FileSearching {
             let path = (name as NSString).expandingTildeInPath
             guard FileManager.default.fileExists(atPath: path) else { return [] }
             let url = URL(fileURLWithPath: path)
-            return [FileEntry(name: url.lastPathComponent, url: url)]
+            return [FileEntry(
+                name: url.lastPathComponent, url: url,
+                isDirectory: SystemDirectoryListing.isBrowsableDirectory(url)
+            )]
         }
         return await Self.runQuery(name: name, limit: limit)
     }
@@ -150,7 +195,10 @@ private final class MetadataLookup {
             else { continue }
             let name = item.value(forAttribute: NSMetadataItemFSNameKey) as? String
                 ?? (path as NSString).lastPathComponent
-            entries.append(FileEntry(name: name, url: URL(fileURLWithPath: path)))
+            let url = URL(fileURLWithPath: path)
+            entries.append(FileEntry(
+                name: name, url: url, isDirectory: SystemDirectoryListing.isBrowsableDirectory(url)
+            ))
         }
         tearDown()
         resume(with: entries)

@@ -22,6 +22,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let usage = UsageStore()
         let preferences = LauncherPreferencesStore()
         let files = SpotlightFileSearch()
+        let directories = SystemDirectoryListing()
         let keys = KeychainAPIKeyStore()
         let ai = SlaudeAIService()
         let clipboard = SystemClipboard()
@@ -184,6 +185,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     arranger: windowArranger,
                     permission: permission
                 )
+            case .directoryBrowser:
+                return DirectoryBrowserScreenModel(path: query, listing: directories)
             default:
                 return nil
             }

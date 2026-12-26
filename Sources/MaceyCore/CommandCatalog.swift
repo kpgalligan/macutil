@@ -143,6 +143,20 @@ public enum CommandCatalog {
     )
 
     /// Found by search, not listed when empty.
+    public static let browseFolders = CommandDescriptor(
+        id: "macey.browse-folders",
+        title: "Browse Folders",
+        subtitle: "Move through folders without leaving the bar",
+        alias: nil,
+        symbol: "folder",
+        tintHex: "#2a7a8c",
+        target: .screen(.directoryBrowser),
+        listedInRoot: true,
+        usableAsFallback: false,
+        listedWhenEmpty: false
+    )
+
+    /// Found by search, not listed when empty.
     public static let settings = CommandDescriptor(
         id: "macey.settings",
         title: "Cut and Run Settings",
@@ -220,7 +234,7 @@ public enum CommandCatalog {
     public static let all: [CommandDescriptor] = [
         clipboardHistory, snippets, askAI, windowManagement, switchWindows, savedLayouts,
     ]
-        + windowLayouts + phase1 + [settings] + systemCommands + [scriptCommands]
+        + windowLayouts + phase1 + [browseFolders, settings] + systemCommands + [scriptCommands]
 
     public static let phase1: [CommandDescriptor] = [
         CommandDescriptor(

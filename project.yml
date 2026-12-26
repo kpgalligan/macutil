@@ -25,6 +25,9 @@ targets:
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_NSDesktopFolderUsageDescription: "Cut and Run lists this folder when you browse it."
+        INFOPLIST_KEY_NSDocumentsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
+        INFOPLIST_KEY_NSDownloadsFolderUsageDescription: "Cut and Run lists this folder when you browse it."
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"

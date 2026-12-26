@@ -50,6 +50,7 @@ extension ScreenModel {
 /// Commands `LauncherModel` sends to the top screen.
 public enum ScreenCommand {
     public static let tab = "tab"
+    public static let backTab = "backtab"
 }
 
 @MainActor
@@ -282,6 +283,13 @@ public final class LauncherModel {
         } else {
             top.perform(command: ScreenCommand.tab)
         }
+    }
+
+    /// Shift Tab: sends `ScreenCommand.backTab` to the top screen. No-op on the root or while the action list is open.
+    public func handleBackTab() {
+        guard menuResult == nil, stack.count > 1 else { return }
+        preview = nil
+        top.perform(command: ScreenCommand.backTab)
     }
 
     /// Cmd Return: performs the top screen's alternate action on its selected result.

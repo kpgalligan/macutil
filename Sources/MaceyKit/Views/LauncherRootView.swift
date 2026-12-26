@@ -98,6 +98,8 @@ struct LauncherRootView: View {
             WindowSwitcherView(model: model, screen: switcher)
         } else if let savedLayouts = model.top as? SavedLayoutsScreenModel {
             SavedLayoutsView(model: model, screen: savedLayouts)
+        } else if let browser = model.top as? DirectoryBrowserScreenModel {
+            DirectoryBrowserView(model: model, screen: browser)
         }
     }
 
